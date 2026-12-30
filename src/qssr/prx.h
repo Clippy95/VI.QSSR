@@ -107,7 +107,7 @@ static int qs_prx_offsets(FILE *f,uint64_t length,struct qs_offsets *out) {
     } elf;
     struct qs_phdr ph[64];
     if (fseek(f,0,SEEK_SET) || fread(&self,sizeof self,1,f)!=1 ||
-        self.magic!=0xeef51454 || !self.count || self.count>64 || self.size>length ||
+        (self.magic!=0xeef51454u && self.magic!=0x1d3d154fu) || !self.count || self.count>64 || self.size>length ||
         fread(seg,sizeof *seg,self.count,f)!=self.count || fread(&elf,sizeof elf,1,f)!=1 ||
         memcmp(elf.ident,"\177ELF\2\1",6) || elf.type!=0xfe18 || elf.machine!=62 ||
         elf.phoff!=sizeof elf || elf.phsize!=sizeof *ph || !elf.count || elf.count>64 ||
