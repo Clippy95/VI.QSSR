@@ -8,7 +8,13 @@
 #include "qssr.h"
 #include "exports.h"
 
+struct qs_self_header { uint32_t magic; uint8_t reserved[12]; uint64_t size; uint16_t count,pad[3]; };
 struct qs_self_segment { uint64_t flags,offset,stored,size; };
+struct qs_elf_header {
+    uint8_t ident[16]; uint16_t type,machine; uint32_t version;
+    uint64_t entry,phoff,shoff; uint32_t flags;
+    uint16_t size,phsize,count,pad[3];
+};
 struct qs_phdr {
     uint32_t type,flags;
     uint64_t offset,va,pa,filesz,memsz,align;
@@ -97,17 +103,15 @@ static int qs_psml_symbols(const uint8_t *data,const struct qs_phdr *meta,
 }
 
 static int qs_prx_offsets(FILE *f,uint64_t length,struct qs_offsets *out) {
-    /* The x86-64 PRX has an ELF header after the SELF segment table. */
-    struct { uint32_t magic; uint8_t reserved[12]; uint64_t size; uint16_t count,pad[3]; } self;
+    /* Both SELF variants store the ELF header after the segment table.
+       Neither magic identifies a tested build. Check the full public interface. */
+    struct qs_self_header self;
     struct qs_self_segment seg[64];
-    struct {
-        uint8_t ident[16]; uint16_t type,machine; uint32_t version;
-        uint64_t entry,phoff,shoff; uint32_t flags;
-        uint16_t size,phsize,count,pad[3];
-    } elf;
+    struct qs_elf_header elf;
     struct qs_phdr ph[64];
     if (fseek(f,0,SEEK_SET) || fread(&self,sizeof self,1,f)!=1 ||
-        self.magic!=0xeef51454 || !self.count || self.count>64 || self.size>length ||
+        (self.magic!=0xeef51454u && self.magic!=0x1d3d154fu) ||
+        !self.count || self.count>64 || self.size>length ||
         fread(seg,sizeof *seg,self.count,f)!=self.count || fread(&elf,sizeof elf,1,f)!=1 ||
         memcmp(elf.ident,"\177ELF\2\1",6) || elf.type!=0xfe18 || elf.machine!=62 ||
         elf.phoff!=sizeof elf || elf.phsize!=sizeof *ph || !elf.count || elf.count>64 ||

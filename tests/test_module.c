@@ -4,13 +4,45 @@
 struct qs_route { uint32_t site; uint8_t size,before[19],after[19]; };
 #include "qssr_code.h"
 
+struct fixture {
+    struct qs_dyn tags[8];
+    struct qs_sym symbols[QS_EXPORT_COUNT];
+    char name[32],ids[QS_EXPORT_COUNT][16];
+};
+enum { META_VA=0x2000 };
+
+/* Wrap the mock table in a container with a zero-filled code segment. */
+static int read_fixture(uint32_t magic,const struct fixture *data,struct qs_offsets *out) {
+    struct container {
+        struct qs_self_header self;
+        struct qs_self_segment segments[2];
+        struct qs_elf_header elf;
+        struct qs_phdr ph[3];
+        uint8_t code[0x1000];
+        struct fixture meta;
+    } file={
+        .self={.magic=magic,.size=sizeof file,.count=2},
+        .segments={
+            {0x800,offsetof(struct container,code),sizeof file.code,sizeof file.code},
+            {0x100800,offsetof(struct container,meta),sizeof file.meta,sizeof file.meta}
+        },
+        .elf={.ident="\177ELF\2\1",.type=0xfe18,.machine=62,.phoff=sizeof file.elf,
+              .phsize=sizeof file.ph[0],.count=3},
+        .ph={{.type=1,.flags=1,.filesz=sizeof file.code},
+             {.type=1,.va=META_VA,.filesz=sizeof file.meta},
+             {.type=2,.va=META_VA,.filesz=sizeof data->tags}},
+        .meta=*data
+    };
+    FILE *f=tmpfile();
+    assert(f && fwrite(&file,sizeof file,1,f)==1);
+    int valid=qs_prx_offsets(f,sizeof file,out);
+    fclose(f);
+    return valid;
+}
+
 static void check_symbols(void) {
-    struct fixture {
-        struct qs_dyn tags[8];
-        struct qs_sym symbols[QS_EXPORT_COUNT];
-        char name[32],ids[QS_EXPORT_COUNT][16];
-    } data={.name=QS_MODULE_NAME};
-    const uint64_t va=0x2000;
+    struct fixture data={.name=QS_MODULE_NAME};
+    const uint64_t va=META_VA;
     struct qs_phdr code={.filesz=0x1000};
     struct qs_phdr meta={.va=va,.filesz=sizeof data};
     struct qs_phdr dyn={.va=va,.filesz=sizeof data.tags};
@@ -28,6 +60,19 @@ static void check_symbols(void) {
     for (unsigned i=0;i<QS_EXPORT_COUNT;i++)
         data.symbols[i]=(struct qs_sym){sizeof data.name+i*16,0x12,3,3,0x500+i*32,16};
     struct qs_offsets got={0};
+    const uint32_t formats[]={0xeef51454u,0x1d3d154fu};
+    assert(!read_fixture(0,&data,&got));
+    for (unsigned j=0;j<sizeof formats/sizeof *formats;j++) {
+        memset(&got,0,sizeof got);
+        assert(read_fixture(formats[j],&data,&got));
+        for (unsigned i=0;i<QS_EXPORT_COUNT;i++) {
+            assert(got.rva[i]==0x500+i*32);
+            data.symbols[i].section=0;
+            assert(!read_fixture(formats[j],&data,&got));
+            data.symbols[i].section=3;
+        }
+    }
+    puts("Both SELF formats require all eight exports. Unknown headers rejected.");
 #define VALID() qs_psml_symbols((const uint8_t *)&data,&meta,&dyn,&code,&got)
     assert(VALID());
     for (unsigned i=0;i<QS_EXPORT_COUNT;i++) {
