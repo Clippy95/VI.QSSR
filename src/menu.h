@@ -30,11 +30,13 @@ enum menu_kind { INCOMPATIBLE, ALONE, WITH_LE };
 static enum menu_kind menu_kind(void) {
     if (qs_matches(g_base+LOOKUP_SITE,lookup_site_original,sizeof lookup_site_original) &&
         qs_matches(g_base+VISIT_SITE,visit_site_original,sizeof visit_site_original)) return ALONE;
+#if HAS_LE_MENU
     if (qs_matches(g_base+LOOKUP_SITE,lookup_site,sizeof lookup_site) &&
         qs_matches(g_base+VISIT_SITE,visit_site,sizeof visit_site) &&
         qs_matches(g_base+LOOKUP,lookup_body,sizeof lookup_body) &&
         qs_matches(g_base+VISIT,visit_body,sizeof visit_body) &&
         qs_matches(g_base+ACCESS,access_body,sizeof access_body)) return WITH_LE;
+#endif
     return INCOMPATIBLE;
 }
 
@@ -82,6 +84,7 @@ static void make_display(struct display *d,uint32_t list_id) {
     }
 }
 
+#if HAS_LE_MENU
 /* The stock visitor walks a null-terminated list. These are the only filters
  * Leonida 3.3 applies when constructing that list (base PS5 and region). */
 static int le_length(const uint64_t *rows) {
@@ -97,6 +100,7 @@ static int le_length(const uint64_t *rows) {
     }
     return -1;
 }
+#endif
 
 /* All expected bytes are checked before the first write. Include the
  * attempted write in rollback even on a readback error. */
@@ -120,8 +124,12 @@ static int plan(uint32_t rva,const void *expected,const void *next,size_t n) {
 
 static int publish_menu(enum menu_kind kind,const struct option_binding *options) {
     struct display d;
-    struct entry first[QS_LABELS], moved[QS_LABELS], added[QS_LABELS];
-    uint64_t rows[COUNT(le_rows)+QS_COUNT+1]={0}, add[QS_COUNT+1]={0};
+    struct entry added[QS_LABELS];
+#if HAS_LE_MENU
+    struct entry first[QS_LABELS], moved[QS_LABELS];
+    uint64_t rows[COUNT(le_rows)+QS_COUNT+1]={0};
+#endif
+    uint64_t add[QS_COUNT+1]={0};
     uint64_t cls[COUNT(row_class)], ids[COUNT(fields)], host[COUNT(visitor)];
     uint64_t n=0;
     unsigned r=0;
@@ -133,6 +141,7 @@ static int publish_menu(enum menu_kind kind,const struct option_binding *options
     for (size_t i=0;i<COUNT(fields);i++)
         ids[i]=(!(i&1) && fields[i]) ? g_base+fields[i] : fields[i];
     if (kind==WITH_LE) {
+#if HAS_LE_MENU
         if (!qs_matches(g_base+VT,cls,sizeof cls) || !qs_matches(g_base+FIELDS,ids,sizeof ids) ||
             !qs_matches(g_base+VISITOR,host,sizeof host) ||
             qs_read(g_base+ROWS,rows,sizeof rows) || qs_read(g_base+LABELS,&n,8) ||
@@ -158,6 +167,9 @@ static int publish_menu(enum menu_kind kind,const struct option_binding *options
             first[i]=le[i];
             moved[i]=(struct entry){le[i].key,g_base+QS_AREA+offsetof(struct display,saved)+16*i};
         }
+#else
+        return 0;
+#endif
     } else if (!plan(VT,NULL,cls,sizeof cls) || !plan(FIELDS,NULL,ids,sizeof ids) ||
                !plan(VISITOR,NULL,host,sizeof host) || !plan(LOOKUP,NULL,lookup_body,sizeof lookup_body) ||
                !plan(ACCESS,NULL,access_body,sizeof access_body) || !plan(VISIT,NULL,visit_body,sizeof visit_body))
@@ -168,7 +180,9 @@ static int publish_menu(enum menu_kind kind,const struct option_binding *options
     for (int i=0;i<QS_COUNT;i++) add[i]=g_base+QS_AREA+offsetof(struct display,rows)+i*sizeof(struct row);
     if (!plan(OPTION_AREA,NULL,&options->copy,sizeof options->copy) ||
         !plan(QS_AREA,NULL,&d,sizeof d) ||
+#if HAS_LE_MENU
         (n && !plan(LABELS+8,first,moved,sizeof first)) ||
+#endif
         !plan(LABELS+8+n*16,n ? d.saved : NULL,added,sizeof added) ||
         !plan(LABELS,&n,&total,8) || !plan(ROWS+8*r,NULL,add,sizeof add)) return 0;
     if (kind==ALONE &&

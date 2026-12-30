@@ -2,6 +2,9 @@
    Four Display rows need the row visitor, field lookup, and text lookup only.
    No tab-list patch and no Leonida options. Addresses are relative to the image. */
 #pragma once
+#define HAS_LE_MENU 1
+#define QS_LISTS_ROOT  0xe685038u
+#define QS_LISTS_CLASS 0xa3171e0u
 #define LABELS 0xe806400u
 #define ROWS 0xe805c00u
 #define VT 0xe806070u

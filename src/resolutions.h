@@ -12,8 +12,12 @@
 #include <string.h>
 #include "qssr_sizes.h"
 
+#ifndef QS_LISTS_ROOT
 #define QS_LISTS_ROOT  0xe685038u
+#endif
+#ifndef QS_LISTS_CLASS
 #define QS_LISTS_CLASS 0xa3171e0u
+#endif
 #define QS_WEATHER_ID  0x6d126853u
 #define INPUT_FIRST 14u
 #define OUTPUT_FIRST (INPUT_FIRST + QS_INPUT_COUNT)

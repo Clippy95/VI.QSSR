@@ -9,6 +9,7 @@ from tools.elf_check import elf_info
 ROOT=Path(__file__).resolve().parent
 SRC=ROOT/"src"
 OBJ=SRC/"obj"
+VERSIONS=("01.003.001","01.002.001")
 SDK_REV="dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0"
 LD=os.environ.get("QSSR_LD","ld.lld.exe" if os.name=="nt" else "ld.lld")
 CC=os.environ.get("QSSR_CLANG","clang")
@@ -20,7 +21,7 @@ def run(*cmd):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("game",type=Path,nargs="?",help="optionally verify a local GTA VI 01.003.001 ELF")
+    p.add_argument("game",type=Path,nargs="?",help="optionally verify a local GTA VI ELF")
     p.add_argument("module",type=Path,nargs="?",help="optionally identify a local PSML revision")
     p.add_argument("--tools",type=Path,default=ROOT.parent/"FreeSync-14.23",
                    help="directory containing sdk and ps5-payload-sdk")
@@ -53,12 +54,17 @@ def main():
         objs.append(o)
     run(LD,"-m","elf_x86_64","-r","-o",OBJ/"crt1.o",*objs)
     ssl=ROOT/"third_party/bearssl"
+    common_cflags=[*flags,"-isysroot",sdk,"-isystem",sdk/"target/include","-femulated-tls",
+                   "-I",SRC,"-I",ssl/"inc","-I",ssl/"src",
+                   "-ffunction-sections","-fdata-sections","-Wall","-Wextra","-Werror","-O2",*macros]
     units=[]
     for src in (SRC/"main.c",ssl/"src/hash/sha2small.c",ssl/"src/codec/dec32be.c",ssl/"src/codec/enc32be.c"):
         out=OBJ/src.with_suffix(".o").name
-        run(CC,*flags,"-isysroot",sdk,"-isystem",sdk/"target/include","-femulated-tls",
-            "-I",SRC,"-I",SRC/"game/01.003.001","-I",OBJ/"01.003.001","-I",ssl/"inc","-I",ssl/"src",
-            "-ffunction-sections","-fdata-sections","-Wall","-Wextra","-Werror","-O2",*macros,"-c",src,"-o",out)
+        run(CC,*common_cflags,"-c",src,"-o",out)
+        units.append(out)
+    for ver in VERSIONS:
+        out=OBJ/f"core_{ver.replace('.','')}.o"
+        run(CC,*common_cflags,"-I",SRC/"game"/ver,"-I",OBJ/ver,"-c",SRC/"core.c","-o",out)
         units.append(out)
     output=ROOT/"out"/("VI.QSSR"+"".join(switches).replace("--","-")+".elf")
     output.parent.mkdir(exist_ok=True)
@@ -72,7 +78,7 @@ def main():
     image=output.read_bytes()
     required=[b"VI.QSSR.elf",b"/data/VI-QSSR/libScePsmlMfsr2b.prx",b"/data/QSSR/libScePsmlMfsr2b.prx",
               b"/data/VI-QSSR/settings.txt",b"/data/VI-QSSR/settings.txt.tmp",b"/data/VI-QSSR/payload.log",
-              b"Untested QSSR module"]
+              b"Untested QSSR module",b"01.003.001",b"01.002.001"]
     for marker in required:
         if marker not in image:
             raise ValueError("Missing standalone path or name "+repr(marker))

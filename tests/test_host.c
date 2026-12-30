@@ -258,9 +258,15 @@ int main(void) {
     memcpy(&s,state,sizeof s);
     assert(!qs_waiting && s.report.linked==1 && s.api.dispatch);
     assert(s.start_disabled);
+#if QS_IS_PRO == 0xe003cd0u
     assert(qs_routes[0].site==0x61f57b6 && qs_routes[1].site==0x61f5a43 && qs_routes[2].site==0x61f5ca0);
     assert(qs_routes[3].site==0x61f98e0 && qs_routes[4].site==0x36f9c5d);
     assert(qs_routes[5].site==0x6414689 && qs_routes[NR-1].site==0x84595c2);
+#elif QS_IS_PRO == 0xe0e7650u
+    assert(qs_routes[0].site==0x62e6c96 && qs_routes[1].site==0x62e6f23 && qs_routes[2].site==0x62e7180);
+    assert(qs_routes[3].site==0x62eadc0 && qs_routes[4].site==0x384294b);
+    assert(qs_routes[5].site==0x64fe389 && qs_routes[NR-1].site==0x84e4c92);
+#endif
     live=render_ready=1;
     current=6; provider=QS_TAA; caps=0x120;
     r=(struct qs_report){.enabled=1,.active=1,.requested=1,.phase=QS_DRAWING,.frames=99};

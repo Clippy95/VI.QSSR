@@ -1,17 +1,17 @@
-"""Build a freestanding device object in the PS5 01.003.001 work directory."""
+"""Build a freestanding device object in the target PS5 version work directory."""
 from pathlib import Path
 import os
 import struct
 import subprocess
 
-work = Path(__file__).resolve().parents[1]/'obj'/'01.003.001'
+obj_root = Path(__file__).resolve().parents[1]/'obj'
 
 
-def compile_device(name, code, limit, source_dir, optimization='-O2', *flags):
+def compile_device(name, code, limit, source_dir, work, game_dir, optimization='-O2', *flags):
     subprocess.run([os.environ.get('QSSR_CLANG','clang'),'-target','x86_64-unknown-none-elf',optimization,*flags,'-Wall','-Wextra','-Werror',
                     '-ffreestanding','-fpie','-fvisibility=hidden','-mno-red-zone','-fno-builtin',
                     '-fno-stack-protector','-fno-asynchronous-unwind-tables','-fno-jump-tables',
-                    '-mno-sse','-mno-avx','-I',work,'-c',source_dir/f'{name}_device.c','-o',f'{name}.o'], cwd=work, check=True)
+                    '-mno-sse','-mno-avx','-I',game_dir,'-I',work,'-c',source_dir/f'{name}_device.c','-o',f'{name}.o'], cwd=work, check=True)
     subprocess.run([os.environ.get('QSSR_LD','ld.lld.exe' if os.name=='nt' else 'ld.lld'),'-m','elf_x86_64','-T',f'{name}.ld','-o',f'{name}.elf',f'{name}.o'], cwd=work, check=True)
     elf = (work/f'{name}.elf').read_bytes()
     entry, _, sh = struct.unpack_from('<QQQ', elf, 24)

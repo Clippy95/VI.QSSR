@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../game/01.003.001/data_qssr.h"
+#include "data_qssr.h"
 #include "../paths.h"
 enum qs_module_result { QS_FILE_OK, QS_FILE_MISSING, QS_FILE_UNREADABLE, QS_FILE_INVALID, QS_FILE_UNTESTED };
 

@@ -2,7 +2,7 @@
 
 Adds **QSSR (Quick Spectral Super Resolution)** to Grand Theft Auto VI.
 
-Requires a jailbroken base PS5. VI.QSSR currently supports only GTA VI **01.003.001** (`PPSA01547` and `PPSA38500`).
+Requires a jailbroken base PS5. VI.QSSR supports GTA VI **01.003.001** and **01.002.001** (`PPSA01547` and `PPSA38500`).
 
 > [!NOTE]
 > VI.QSSR requires a dumped copy of the game. Unmodified PSN and retail copies are unsupported.

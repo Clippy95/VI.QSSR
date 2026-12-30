@@ -14,7 +14,13 @@ import menu
 
 base=0x400000
 stack=0x6000000000
-abi=(root/'src/game/01.003.001/menu_abi.h').read_text()
+ver='01.002.001' if '--version' in sys.argv and sys.argv[sys.argv.index('--version')+1]=='01.002.001' else '01.003.001'
+abi=(root/'src/game'/ver/'menu_abi.h').read_text()
+VERSIONS={
+    '01.003.001': dict(full=0x8badd50, add=0x519f100, start=0x519e170, lookup=0x1e19c40, f_loc=0xe6b5a80, f_title=0xe6b5aa0),
+    '01.002.001': dict(full=0x8c42a40, add=0x52c0010, start=0x52bf070, lookup=0x1f6b340, f_loc=0xe799360, f_title=0xe799380),
+}
+V=VERSIONS[ver]
 
 def sequence(name):
     body=abi.split(' '+name+'[] = {')[1].split('};')[0]
@@ -40,13 +46,13 @@ def verify(shared):
         assert u.reg_read(x.UC_X86_REG_RIP)==stack+0xb000
         return u.reg_read(x.UC_X86_REG_RAX)
     for i in range(17): put(q(base+0xe806090+16*i),'I',0x500+i)
-    full=base+0x8badd50
-    add=base+0x519f100
-    start=base+0x519e170
+    full=base+V['full']
+    add=base+V['add']
+    start=base+V['start']
     u.mem_write(full,b'\xc3')
     u.mem_write(add,b'\xc3')
     u.mem_write(start,bytes(sequence('visit_site')))
-    u.mem_write(base+0x1e19c40,bytes(sequence('lookup_site')))
+    u.mem_write(base+V['lookup'],bytes(sequence('lookup_site')))
     def collect(u,addr,size,data):
         ctx,row=u.reg_read(x.UC_X86_REG_RDI),u.reg_read(x.UC_X86_REG_RSI)
         assert d(ctx+16)==page
@@ -58,7 +64,7 @@ def verify(shared):
         return call(q(q(obj)+8))
     def label(key):
         u.reg_write(x.UC_X86_REG_RSI,key)
-        obj=call(base+0x1e19c40)
+        obj=call(base+V['lookup'])
         return bytes(u.mem_read(q(obj+8),144)).split(b'\0')[0].decode('ascii')
     def option(index):
         # Look up the key through the native two-group table, then run
@@ -89,9 +95,9 @@ def verify(shared):
         assert u.reg_read(x.UC_X86_REG_RIP)==start+5
         seen=[]
         for obj in pending:
-            loc=field(obj,0xe6b5a80)
+            loc=field(obj,V['f_loc'])
             if page in (d(loc),d(loc+4)):
-                title=d(field(obj,0xe6b5aa0))
+                title=d(field(obj,V['f_title']))
                 seen.append(label(title))
                 if page==0x8cb118f1:
                     desc=label(d(loc+20))

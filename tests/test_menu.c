@@ -171,7 +171,11 @@ static void dump(const char *path) {
     assert(fclose(f)==0);
 }
 static void check(enum menu_kind kind,const char *path) {
+#if HAS_LE_MENU
     int r=kind==ALONE ? 0 : le_length((const uint64_t *)(memory+ROWS));
+#else
+    int r=0;
+#endif
     assert(r>=0);
     unsigned n=(unsigned)q(LABELS);
     take();
@@ -192,6 +196,7 @@ static void check(enum menu_kind kind,const char *path) {
     assert(q(MOCK_SLOT)==published_list() && writes==trials+1);
     assert(q(LABELS)==n+QS_LABELS && !q(ROWS+(r+4)*8));
     assert(!memcmp(memory+ROWS,before.block+(ROWS-0xe800000),8*r));
+#if HAS_LE_MENU
     if (kind==WITH_LE) {
         for (unsigned i=0;i<n;i++) {
             unsigned key=LABELS+8+i*16;
@@ -203,6 +208,7 @@ static void check(enum menu_kind kind,const char *path) {
         assert(!memcmp(memory+0xe818800,before.block+0x18800,0x800));
         assert(!memcmp(before.lookup,memory+LOOKUP_SITE,8) && !memcmp(before.visit,memory+VISIT_SITE,5));
     }
+#endif
     for (int i=0;i<4;i++) {
         struct row row;
         qs_read(q(ROWS+(r+i)*8),&row,sizeof row);

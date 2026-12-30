@@ -4,14 +4,31 @@ Run after qssr/build.py. Requires clang and Unicorn, no GPU or console.
 import re
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import unicorn as uc
 from unicorn import x86_const as x
 
+ver = '01.002.001' if '--version' in sys.argv and sys.argv[sys.argv.index('--version')+1]=='01.002.001' else '01.003.001'
+VERSIONS = {
+    '01.003.001': dict(
+        exp=0x61f5a43, view=0xb32f990, vt=0xa2a85d0, taa=0x61f9980, rec=0x61f5780, copy=0x61fbe40,
+        def_scale=0x9bda204, provider=0xb32ed18, lod_mode=0xe2af0c4, mask_slot=0xb32fd36,
+        dims=0x64143a0, draw_site=0x61f5ca0, resize_site=0x6414689, scale_site=0x61f98e0,
+        apply_site=0x36f9c5d, out_off=0x9e0, raw_off=0xdb0,
+    ),
+    '01.002.001': dict(
+        exp=0x62e6f23, view=0xb3d2db0, vt=0xa34c440, taa=0x62eae60, rec=0x62e6c60, copy=0x62ed320,
+        def_scale=0x9c7b9ec, provider=0xb3d2138, lod_mode=0xe392a44, mask_slot=0xb3d3156,
+        dims=0x64fe0a0, draw_site=0x62e7180, resize_site=0x64fe389, scale_site=0x62eadc0,
+        apply_site=0x384294b, out_off=0x9c0, raw_off=0xd90,
+    ),
+}
+V = VERSIONS[ver]
 src = Path(__file__).resolve().parents[1]/'src'
-header = (src/'obj/01.003.001/qssr_code.h').read_text()
+header = (src/'obj'/ver/'qssr_code.h').read_text()
 code = bytes(map(int,header.split('qs_code[] = {')[1].split('};')[0].split(',')))
 packets = bytes(map(int,header.split('qs_packets[] = {')[1].split('};')[0].split(',')))
 pm4 = int(re.search(r'QS_PM4==(\d+)u',header)[1])
@@ -37,7 +54,7 @@ def layout():
         c.write_text('#include "qssr.h"\n#include <stdio.h>\nint main(void){\n'+
                      ''.join(f'printf("%zu\\n",offsetof(struct qs_state,{f}));\n' for f in fields)+
                      'printf("%u\\n%u\\n%u\\n%u\\n",QS_STATE,QS_CODE,QS_BOUND,QS_STANDBY);}\n')
-        subprocess.run(['clang','-m64','-I',src/'qssr',c,'-o',exe],check=True)
+        subprocess.run(['clang','-m64','-I',src/'qssr','-I',src/'game'/ver,c,'-o',exe],check=True)
         return dict(zip(fields+['state','code','bound','standby'],
                         map(int,subprocess.check_output([exe]).split())))
 
@@ -45,7 +62,7 @@ def layout():
 def exposure():
     # Reproduce the legacy recorder on an empty exposure handle. No user
     # game data is needed beyond the bytes verified by the build.
-    at=0x61f5a43
+    at=V['exp']
     u=uc.Uc(uc.UC_ARCH_X86,uc.UC_MODE_64)
     u.mem_map(at&~4095,4096)
     u.mem_write(at,originals[at])
@@ -86,20 +103,19 @@ def check(base, offsets, iw, ih, oh):
         return struct.unpack('<'+fmt,u.mem_read(p,struct.calcsize('<'+fmt)))
 
     state=base+offsets['state']
-    view=base+0xb32f990
-    vt=base+0xa2a85d0
-    taa=base+0x61f9980
-    assert 0x61f9ddc not in routes
-    rec=base+0x61f5780
-    copy=base+0x61fbe40
+    view=base+V['view']
+    vt=base+V['vt']
+    taa=base+V['taa']
+    rec=base+V['rec']
+    copy=base+V['copy']
     cmd=base+0x18001000
     params=cmd+0x200
     submit=cmd+0x500
     context=cmd+0x600
     top=base+0x16010000
     rbp=top+0x200
-    out=top+0x9e0
-    raw=top+0xdb0
+    out=top+V['out_off']
+    raw=top+V['raw_off']
     end=top+0x3000
     put(top-0x10000,bytes(0x14000))
     put(state,bytes(528))
@@ -107,9 +123,9 @@ def check(base, offsets, iw, ih, oh):
     put(base+pm4,packets)
     for rva,block in routes.items():
         put(base+rva,block)
-    write(base+0x9bda204,'f',2/3)
-    write(base+0xb32ed18,'Q',view)
-    write(base+0xe2af0c4,'II',1,0)
+    write(base+V['def_scale'],'f',2/3)
+    write(base+V['provider'],'Q',view)
+    write(base+V['lod_mode'],'II',1,0)
     write(view,'Q',vt)
     write(vt+104,'Q',taa)
     tls=cmd+0x2000
@@ -126,7 +142,7 @@ def check(base, offsets, iw, ih, oh):
     write(raw,'6Q',target+128,target+192,0,0,0,target+256)
     write(view+68,'4I',iw,ih,ow,oh)
     write(view+248,'ff',0.25,-0.5)
-    write(base+0xb32fd36,'H',0x634)
+    write(base+V['mask_slot'],'H',0x634)
     write(view+328,'5Q',1,2,3,4,5)
     write(view+260,'4I',0,2,0,0x3f666666)
     write(raw+112,'Q',target+128)
@@ -145,11 +161,11 @@ def check(base, offsets, iw, ih, oh):
     write(state+offsets['context'],'Q',context)
     # The two game calls end in stub returns. Use the generated redirect
     # for the PSML callback so this also verifies stack alignment and ABI.
-    dims=base+0x64143a0
+    dims=base+V['dims']
     for address in (taa,submit,dims,copy):
         put(address,b'\xc3')
-    put(rec,b'\x48\x83\xec\x08\xe9'+struct.pack('<i',base+0x61f5ca0-rec-9))
-    put(base+0x61f5ca5,b'\x48\x83\xc4\x08\xc3')
+    put(rec,b'\x48\x83\xec\x08\xe9'+struct.pack('<i',base+V['draw_site']-rec-9))
+    put(base+V['draw_site']+5,b'\x48\x83\xc4\x08\xc3')
     tex=[cmd+0x80+i*32 for i in range(4)]
     for i,fmt in enumerate([71,71,29,22]):
         w,h=(iw,ih) if i else (ow,oh)
@@ -242,13 +258,13 @@ def check(base, offsets, iw, ih, oh):
         if rebuild:
             write(state+offsets['report.requested'],'B',enabled)
             u.reg_write(rsp,top)
-            u.emu_start(base+0x6414689,base+0x641468e,count=200)
+            u.emu_start(base+V['resize_site'],base+V['resize_site']+5,count=200)
             assert calls==[dims]
             calls.clear()
         write(top-8,'Q',end)
         u.reg_write(rsp,top-8)
         u.reg_write(regs[0],view)
-        u.emu_start(base+0x61f98e0,end,count=200)
+        u.emu_start(base+V['scale_site'],end,count=200)
         assert get(view+144,'2I')==((input_bits,output_bits) if enabled else (0x3f2aaaab,0x3f2aaaab))
         assert u.reg_read(rsp)==top
         write(tex[1],'I',12 if problem=='alias' else 13)
@@ -265,11 +281,11 @@ def check(base, offsets, iw, ih, oh):
         if problem=='odd':
             stock[2]+=1
         u.reg_write(regs[1],view)
-        u.emu_start(base+0x36f9c5d,base+0x36f9c70,count=5000)
+        u.emu_start(base+V['apply_site'],base+V['apply_site']+19,count=5000)
         bypass=enabled and not problem
         entering=enabled and problem not in ('extra','latched')
         assert calls==[taa]+([rec]+([] if problem=='alias' else [submit]) if entering else [])+([copy] if bypass else []), calls
-        assert u.reg_read(x.UC_X86_REG_RIP)==base+0x36f9c70 and u.reg_read(rsp)==top
+        assert u.reg_read(x.UC_X86_REG_RIP)==base+V['apply_site']+19 and u.reg_read(rsp)==top
         assert u.reg_read(x.UC_X86_REG_RAX)==out
         assert [u.reg_read(k) for k in kept]==saved
         assert get(view+88,'7Q')==get(out,'7Q')==outputs

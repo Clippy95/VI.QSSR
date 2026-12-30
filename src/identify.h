@@ -22,7 +22,8 @@
 
 /* One core per supported version of the game, the newest first (game/<version>/build.h names them). */
 extern const struct game_core core_01003001;
-static const struct game_core *const CORES[] = { &core_01003001 };
+extern const struct game_core core_01002001;
+static const struct game_core *const CORES[] = { &core_01003001, &core_01002001 };
 #define NCORES (sizeof CORES / sizeof CORES[0])
 
 static int game_read(uint64_t va, void *buf, size_t len) {
