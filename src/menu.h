@@ -1,12 +1,25 @@
 /* Native Display page. Reuse the game's single Settings visitor and text lookup.
- * With Leonida 3.3.0 present, only the validated data extension runs. */
+ * With a known Leonida release present, only the validated data extension runs. */
 #pragma once
 #include <stddef.h>
 #include "menu_abi.h"
 #define COUNT(a) (sizeof(a)/sizeof *(a))
-#define QS_AREA 0xe826000u   /* free interval after the Settings pictures in 3.3 */
+#define QS_AREA 0xe826000u   /* free interval after the Settings pictures in 3.3 and 3.4 */
+#define QS_AREA_END 0xe828000u
 #define QS_COUNT 4
 #include "resolutions.h"
+/* One supported Leonida release: the rows it lists, its labels in order, and
+ * the rows it may leave out (two on a base PS5, one outside the AU/NZ copy). */
+#define LE_ROWS_MAX 96
+#define LE_KEYS_MAX 256
+struct le_menu {
+    const char *release;
+    const uint32_t *rows,*keys;
+    uint16_t row_count,key_count;
+    uint8_t hide[3];
+};
+#include "leonida_menu.h"
+static const char *le_release; /* the one the menu was joined to */
 struct entry { uint64_t key,object; };
 struct phrase { uint64_t vt,text; };
 struct row {
@@ -30,13 +43,11 @@ enum menu_kind { INCOMPATIBLE, ALONE, WITH_LE };
 static enum menu_kind menu_kind(void) {
     if (qs_matches(g_base+LOOKUP_SITE,lookup_site_original,sizeof lookup_site_original) &&
         qs_matches(g_base+VISIT_SITE,visit_site_original,sizeof visit_site_original)) return ALONE;
-#if HAS_LE_MENU
     if (qs_matches(g_base+LOOKUP_SITE,lookup_site,sizeof lookup_site) &&
         qs_matches(g_base+VISIT_SITE,visit_site,sizeof visit_site) &&
         qs_matches(g_base+LOOKUP,lookup_body,sizeof lookup_body) &&
         qs_matches(g_base+VISIT,visit_body,sizeof visit_body) &&
         qs_matches(g_base+ACCESS,access_body,sizeof access_body)) return WITH_LE;
-#endif
     return INCOMPATIBLE;
 }
 
@@ -84,23 +95,33 @@ static void make_display(struct display *d,uint32_t list_id) {
     }
 }
 
-#if HAS_LE_MENU
+static int le_length(const struct le_menu *le,const uint64_t *rows);
+/* The label count, every label in order and every row name the release. */
+static const struct le_menu *le_find(uint64_t count,const struct entry *labels,const uint64_t *rows) {
+    for (size_t m=0;m<COUNT(le_menus);m++) {
+        const struct le_menu *le=&le_menus[m];
+        unsigned i=0;
+        if (le->key_count!=count) continue;
+        while (i<count && labels[i].key==le->keys[i]) i++;
+        if (i==count && le_length(le,rows)>=0) return le;
+    }
+    return NULL;
+}
 /* The stock visitor walks a null-terminated list. These are the only filters
- * Leonida 3.3 applies when constructing that list (base PS5 and region). */
-static int le_length(const uint64_t *rows) {
+ * Leonida applies when constructing that list (base PS5 and region). */
+static int le_length(const struct le_menu *le,const uint64_t *rows) {
     for (unsigned mask=0;mask<4;mask++) {
         unsigned n=0;
-        for (unsigned i=0;i<COUNT(le_rows);i++) {
-            if ((mask&1) && (i==le_hide[0] || i==le_hide[1])) continue;
-            if ((mask&2) && i==le_hide[2]) continue;
-            if (rows[n]!=g_base+le_rows[i]) break;
+        for (unsigned i=0;i<le->row_count;i++) {
+            if ((mask&1) && (i==le->hide[0] || i==le->hide[1])) continue;
+            if ((mask&2) && i==le->hide[2]) continue;
+            if (rows[n]!=g_base+le->rows[i]) break;
             n++;
         }
-        if (n==COUNT(le_rows)-((mask&1)?2:0)-(mask>>1) && rows[n]==0) return (int)n;
+        if (n==le->row_count-((mask&1)?2u:0u)-(mask>>1) && rows[n]==0) return (int)n;
     }
     return -1;
 }
-#endif
 
 /* All expected bytes are checked before the first write. Include the
  * attempted write in rollback even on a readback error. */
@@ -125,41 +146,40 @@ static int plan(uint32_t rva,const void *expected,const void *next,size_t n) {
 static int publish_menu(enum menu_kind kind,const struct option_binding *options) {
     struct display d;
     struct entry added[QS_LABELS];
-#if HAS_LE_MENU
     struct entry first[QS_LABELS], moved[QS_LABELS];
-    uint64_t rows[COUNT(le_rows)+QS_COUNT+1]={0};
-#endif
+    uint64_t rows[LE_ROWS_MAX+QS_COUNT+1]={0};
+    _Static_assert(ROWS+sizeof rows<=VT,"Leonida's row list");
     uint64_t add[QS_COUNT+1]={0};
-    uint64_t cls[COUNT(row_class)], ids[COUNT(fields)], host[COUNT(visitor)];
+    uint64_t cls[COUNT(row_class)], le_cls[COUNT(le_row_class)], ids[COUNT(fields)], host[COUNT(visitor)];
     uint64_t n=0;
     unsigned r=0;
     edit_count=used=0;
     if (kind==INCOMPATIBLE || menu_kind()!=kind) return 0;
     make_display(&d,options->id);
     for (size_t i=0;i<COUNT(row_class);i++) cls[i]=g_base+row_class[i];
+    for (size_t i=0;i<COUNT(le_row_class);i++) le_cls[i]=g_base+le_row_class[i];
     for (size_t i=0;i<COUNT(visitor);i++) host[i]=g_base+visitor[i];
     for (size_t i=0;i<COUNT(fields);i++)
         ids[i]=(!(i&1) && fields[i]) ? g_base+fields[i] : fields[i];
     if (kind==WITH_LE) {
-#if HAS_LE_MENU
-        if (!qs_matches(g_base+VT,cls,sizeof cls) || !qs_matches(g_base+FIELDS,ids,sizeof ids) ||
+        static struct entry le[LE_KEYS_MAX];
+        if (!qs_matches(g_base+VT,le_cls,sizeof le_cls) || !qs_matches(g_base+FIELDS,ids,sizeof ids) ||
             !qs_matches(g_base+VISITOR,host,sizeof host) ||
             qs_read(g_base+ROWS,rows,sizeof rows) || qs_read(g_base+LABELS,&n,8) ||
-            n!=COUNT(le_keys)) return 0;
-        int count=le_length(rows);
-        if (count<0) return 0;
-        r=(unsigned)count;
+            n<QS_LABELS || n>COUNT(le) || qs_read(g_base+LABELS+8,le,n*sizeof *le)) return 0;
+        const struct le_menu *menu=le_find(n,le,rows);
+        if (!menu) return 0;
+        le_release=menu->release;
+        r=(unsigned)le_length(menu,rows);
         /* The array ends exactly where its text objects begin. Preserve
          * those first objects in our own area and keep their keys intact.
          * Every other original entry, string, and row stays in place. */
-        struct entry le[COUNT(le_keys)];
         uint64_t objects=g_base+LABELS+8+n*16;
         uint64_t vt=objects+n*16;
-        if (qs_read(g_base+LABELS+8,le,sizeof le) ||
-            !qs_matches(vt,d.text_vt,sizeof d.text_vt) ||
+        if (!qs_matches(vt,d.text_vt,sizeof d.text_vt) ||
             qs_read(objects,d.saved,sizeof d.saved)) return 0;
         for (size_t i=0;i<n;i++) {
-            if (le[i].key!=le_keys[i] || le[i].object!=objects+i*16) return 0;
+            if (le[i].object!=objects+i*16) return 0;
             for (int j=0;j<QS_LABELS;j++) if (le[i].key==label_keys[j]) return 0;
         }
         for (int i=0;i<QS_LABELS;i++) {
@@ -167,9 +187,6 @@ static int publish_menu(enum menu_kind kind,const struct option_binding *options
             first[i]=le[i];
             moved[i]=(struct entry){le[i].key,g_base+QS_AREA+offsetof(struct display,saved)+16*i};
         }
-#else
-        return 0;
-#endif
     } else if (!plan(VT,NULL,cls,sizeof cls) || !plan(FIELDS,NULL,ids,sizeof ids) ||
                !plan(VISITOR,NULL,host,sizeof host) || !plan(LOOKUP,NULL,lookup_body,sizeof lookup_body) ||
                !plan(ACCESS,NULL,access_body,sizeof access_body) || !plan(VISIT,NULL,visit_body,sizeof visit_body))
@@ -180,9 +197,7 @@ static int publish_menu(enum menu_kind kind,const struct option_binding *options
     for (int i=0;i<QS_COUNT;i++) add[i]=g_base+QS_AREA+offsetof(struct display,rows)+i*sizeof(struct row);
     if (!plan(OPTION_AREA,NULL,&options->copy,sizeof options->copy) ||
         !plan(QS_AREA,NULL,&d,sizeof d) ||
-#if HAS_LE_MENU
         (n && !plan(LABELS+8,first,moved,sizeof first)) ||
-#endif
         !plan(LABELS+8+n*16,n ? d.saved : NULL,added,sizeof added) ||
         !plan(LABELS,&n,&total,8) || !plan(ROWS+8*r,NULL,add,sizeof add)) return 0;
     if (kind==ALONE &&

@@ -2,7 +2,6 @@
    Four Display rows need the row visitor, field lookup, and text lookup only.
    Addresses are relative to the image. */
 #pragma once
-#define HAS_LE_MENU 0
 #define QS_LISTS_ROOT  0xe768928u
 #define QS_LISTS_CLASS 0xa3bb0f0u
 #define LABELS 0xe806400u

@@ -47,6 +47,7 @@ struct option_binding {
 };
 _Static_assert(sizeof(struct option_header)==40 && sizeof(struct option_group)==144 &&
                sizeof(struct option_copy)==416 && sizeof(struct option_entry)==16,"native option map");
+_Static_assert(OPTION_AREA+sizeof(struct option_copy)<=QS_AREA_END,"menu reservation");
 _Static_assert(OUTPUT_END<=28 && QS_SIZE_LABEL+QS_INPUT_COUNT+QS_OUTPUT_COUNT==QS_LABELS,
                "native resolution slots");
 

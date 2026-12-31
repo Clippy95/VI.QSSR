@@ -27,8 +27,18 @@ static int open_display(int peer,int *tries) {
     if (game_stop()) return -1;
     int ok=publish_menu(peer ? WITH_LE : ALONE,&options);
     game_cont();
-    if (!ok) return -1;
+    if (!ok) {
+        if (peer) {
+            char known[96]="";
+            size_t used_chars=0;
+            for (size_t i=0;i<COUNT(le_menus) && used_chars<sizeof known;i++)
+                used_chars+=snprintf(known+used_chars,sizeof known-used_chars,"%s%s",i?", ":"",le_menus[i].release);
+            lg("Could not join Leonida's menu. This VI.QSSR knows Leonida %s, and another mod may have changed the menu",known);
+        }
+        return -1;
+    }
     menu_begin();
-    lg("Display > Upscaling ready (%s)",peer ? "shared with Leonida" : "standalone");
+    if (peer) lg("Display > Upscaling ready (shared with Leonida %s)",le_release);
+    else lg("Display > Upscaling ready (standalone)");
     return 1;
 }

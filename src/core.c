@@ -106,7 +106,10 @@ static void run_core(pid_t pid, uint64_t base, uint64_t cr3) {
                 menu=open_display(peer,&tries);
             }
             last=n;
-            if (!menu && now>=deadline) menu=-1;
+            if (!menu && now>=deadline) {
+                if (peer) lg("Leonida's menu did not appear within two minutes");
+                menu=-1;
+            }
             if (menu<0 && !g_own_gone)
                 qs_menu_unavailable(now);
         }
