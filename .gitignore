@@ -13,3 +13,4 @@ __pycache__/
 src/obj/
 out/
 local/
+.DS_Store
