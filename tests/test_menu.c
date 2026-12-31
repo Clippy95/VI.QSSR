@@ -1,5 +1,5 @@
 /* In-memory test of the same Display installer used by the PS5 build.
- * Optional LE_FIXTURE uses the unmodified Leonida 3.3.0 data_tab.h. */
+ * Optional LE_FIXTURE uses the unmodified data_tab.h of a supported Leonida release. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -7,6 +7,7 @@
 #define DIR_ "src/obj"
 #define QS_SETTINGS_PATH DIR_ "/settings.txt"
 #include "settings.h"
+#include "data_qssr.h"
 #ifdef LE_FIXTURE
 #include "data_tab.h"
 #endif
@@ -135,15 +136,16 @@ static void leonida(unsigned filters) {
         unsigned a=g_names_ptrs[i];
         qput(a,q(a)-0x400000+g_base);
     }
-    unsigned to=0;
-    for (unsigned i=0;i<65;i++) {
+    unsigned to=0,listed=0;
+    while (q(ROWS+listed*8)) listed++;
+    for (unsigned i=0;i<listed;i++) {
         uint64_t obj=q(ROWS+i*8);
         uint32_t title=(uint32_t)(q((uint32_t)(obj-g_base)+0x60)-g_base)+16;
         if ((filters&1) && (title==OWNTOG_TITLE_26 || title==OWNTOG_TITLE_27)) continue;
         if ((filters&2) && title==OWNTOG_TITLE_52) continue;
         qput(ROWS+8*to++,obj);
     }
-    while (to<66) qput(ROWS+8*to++,0);
+    while (to<=listed) qput(ROWS+8*to++,0);
     memset(memory+0xe818e00,0xab,0x1a0); /* live weather list */
     memset(memory+0xe80f200,0xcd,512);    /* user's live controls */
 }
@@ -167,17 +169,16 @@ static void unchanged(void) {
 static void dump(const char *path) {
     FILE *f=fopen(path,"wb");
     assert(f && fwrite(memory+0xe800000,1,0x40000,f)==0x40000);
-    assert(fwrite(memory+0xe6e0000,1,0x4000,f)==0x4000);
+    /* Leonida's older rows are in the page tail that QS_STATE is in too. */
+    assert(fwrite(memory+(QS_STATE&~0x3fffu),1,0x4000,f)==0x4000);
     assert(fclose(f)==0);
 }
 static void check(enum menu_kind kind,const char *path) {
-#if HAS_LE_MENU
-    int r=kind==ALONE ? 0 : le_length((const uint64_t *)(memory+ROWS));
-#else
-    int r=0;
-#endif
-    assert(r>=0);
     unsigned n=(unsigned)q(LABELS);
+    const struct le_menu *le=kind==ALONE ? NULL : le_find(n,(const struct entry *)(memory+LABELS+8),(const uint64_t *)(memory+ROWS));
+    assert(kind==ALONE || le);
+    int r=le ? le_length(le,(const uint64_t *)(memory+ROWS)) : 0;
+    assert(r>=0);
     take();
     assert(menu_kind()==kind);
     assert(try_publish(kind));
@@ -196,11 +197,11 @@ static void check(enum menu_kind kind,const char *path) {
     assert(q(MOCK_SLOT)==published_list() && writes==trials+1);
     assert(q(LABELS)==n+QS_LABELS && !q(ROWS+(r+4)*8));
     assert(!memcmp(memory+ROWS,before.block+(ROWS-0xe800000),8*r));
-#if HAS_LE_MENU
     if (kind==WITH_LE) {
+        assert(!strcmp(le_release,le->release));
         for (unsigned i=0;i<n;i++) {
             unsigned key=LABELS+8+i*16;
-            assert(q(key)==le_keys[i]);
+            assert(q(key)==le->keys[i]);
             size_t object=q(key+8)-g_base;
             assert(!memcmp(memory+object,before.block+(LABELS-0xe800000)+8+16*(n+i),16));
         }
@@ -208,7 +209,6 @@ static void check(enum menu_kind kind,const char *path) {
         assert(!memcmp(memory+0xe818800,before.block+0x18800,0x800));
         assert(!memcmp(before.lookup,memory+LOOKUP_SITE,8) && !memcmp(before.visit,memory+VISIT_SITE,5));
     }
-#endif
     for (int i=0;i<4;i++) {
         struct row row;
         qs_read(q(ROWS+(r+i)*8),&row,sizeof row);
@@ -265,6 +265,23 @@ static void check(enum menu_kind kind,const char *path) {
         memory[LABELS+8]^=1;
         assert(!try_publish(kind) && !writes);
         memory[LABELS+8]^=1;
+        /* The last label too: a release is known by all of them. */
+        memory[LABELS+8+16*(n-1)]^=1;
+        assert(!try_publish(kind) && !writes);
+        memory[LABELS+8+16*(n-1)]^=1;
+        const uint64_t counts[]={0,1,n-1,n+1,LE_KEYS_MAX+1,0xffffffffffull};
+        for (size_t i=0;i<COUNT(counts);i++) {
+            qput(LABELS,counts[i]);
+            assert(!try_publish(kind) && !writes);
+        }
+        qput(LABELS,n);
+        memory[VT+16]^=1;
+        assert(!try_publish(kind) && !writes);
+        memory[VT+16]^=1;
+        /* A row of ours after the list's end, as in an unknown build. */
+        qput(ROWS+8*(r+1),1);
+        assert(!try_publish(kind) && !writes);
+        qput(ROWS+8*(r+1),0);
     }
     memory[LOOKUP_SITE]^=2;
     assert(!try_publish(kind) && !writes);
@@ -281,6 +298,8 @@ static int conflict(const char *line) {
 int main(void) {
     assert(conflict("1080p=1\n") && conflict("720p = On\n") && conflict("PSSR auto exposure=1\n"));
     assert(!conflict("1080p=0\nQSSR input 1080p=1\n120 Hz=1\n720p=0\n"));
+    for (size_t i=0;i<COUNT(le_menus);i++)
+        assert(le_menus[i].row_count<=LE_ROWS_MAX && le_menus[i].key_count<=LE_KEYS_MAX && le_menus[i].key_count>=QS_LABELS);
     g_base=0x400000;
     reset();
     small_list();
@@ -318,7 +337,9 @@ int main(void) {
         assert(!try_open(peer) && !loads && !writes);
         leonida(3);
         assert(try_open(peer)==1 && !loads && !stops);
-        assert(q(LABELS)==COUNT(le_keys)+QS_LABELS);
+        assert(le_release && !strcmp(le_release,LE_FIXTURE));
+        int done=writes;
+        assert(try_open(peer)!=1 && writes==done); /* never joined twice */
     }
     reset();
     assert(try_open(0)<0 && !loads && !writes);

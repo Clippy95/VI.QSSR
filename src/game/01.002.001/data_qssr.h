@@ -17,5 +17,7 @@
 #define QS_PM4_END 0x8F6AB60u /* caves:ignore: exclusive upper bound */
 #define QS_CODE  0x8F6ABC0u
 #define QS_LIMIT 0x8F6B700u
-#define QS_STATE 0xE7C6000u
-#define QS_END   0xE7C6210u  /* caves:ignore: exclusive upper bound */
+/* The free gap before Freecam, as in 01.003.001. 0xE7C6000 is where Leonida's
+   Custom radio keeps its station, and that can be switched on during a game. */
+#define QS_STATE 0xE7C7BF0u
+#define QS_END   0xE7C7E00u  /* caves:ignore: exclusive upper bound */

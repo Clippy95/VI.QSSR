@@ -17,14 +17,18 @@ stack=0x6000000000
 ver='01.002.001' if '--version' in sys.argv and sys.argv[sys.argv.index('--version')+1]=='01.002.001' else '01.003.001'
 abi=(root/'src/game'/ver/'menu_abi.h').read_text()
 VERSIONS={
-    '01.003.001': dict(full=0x8badd50, add=0x519f100, start=0x519e170, lookup=0x1e19c40, f_loc=0xe6b5a80, f_title=0xe6b5aa0),
-    '01.002.001': dict(full=0x8c42a40, add=0x52c0010, start=0x52bf070, lookup=0x1f6b340, f_loc=0xe799360, f_title=0xe799380),
+    '01.003.001': dict(full=0x8badd50, add=0x519f100, start=0x519e170, lookup=0x1e19c40, f_loc=0xe6b5a80, f_title=0xe6b5aa0, tail=0xe6e0000),
+    '01.002.001': dict(full=0x8c42a40, add=0x52c0010, start=0x52bf070, lookup=0x1f6b340, f_loc=0xe799360, f_title=0xe799380, tail=0xe7c4000),
 }
 V=VERSIONS[ver]
 
 def sequence(name):
     body=abi.split(' '+name+'[] = {')[1].split('};')[0]
     return [int(n,16) for n in re.findall('0x[0-9a-f]+',body)]
+
+# Rows in LEONIDA and LEONIDA PLAY, by release
+RELEASES={'3.3.0':[47,18],'3.4.0':[49,20]}
+release=sys.argv[sys.argv.index('--shared')+1] if '--shared' in sys.argv else None
 
 def verify(shared):
     u=uc.Uc(uc.UC_ARCH_X86,uc.UC_MODE_64)
@@ -33,7 +37,7 @@ def verify(shared):
     name='both' if shared else 'solo'
     dump=(root/'src/obj'/(name+'.bin')).read_bytes()
     u.mem_write(base+0xe800000,dump[:0x40000])
-    u.mem_write(base+0xe6e0000,dump[0x40000:])
+    u.mem_write(base+V['tail'],dump[0x40000:])
     def read(addr,fmt):
         return struct.unpack('<'+fmt,u.mem_read(addr,struct.calcsize('<'+fmt)))[0]
     def q(addr): return read(addr,'Q')
@@ -83,8 +87,11 @@ def verify(shared):
         return keys[0]
     for i in range(14):
         assert option(i)==0xabc000+i
-    for key in sequence('le_keys') if shared else []:
-        assert label(key)
+    if shared:
+        lists=(root/'src/game'/ver/'leonida_menu.h').read_text()
+        body=lists.split(f" le_keys_{release.replace('.','')}[] = {{")[1].split('};')[0]
+        for key in re.findall('0x[0-9a-f]+',body):
+            assert label(int(key,16))
     counts=[]
     for page in (0xf2c8edfe,menu.joaat('leonida_page_play'),0x8cb118f1,0x8cb118f1):
         pending=[]
@@ -119,8 +126,8 @@ def verify(shared):
         else:
             assert not any('QSSR' in s for s in seen)
         counts.append(len(seen))
-    assert counts==([47,18,4,4] if shared else [0,0,4,4]),counts
-    print(name,'LEONIDA, PLAY, Display, reopened Display:',counts)
+    assert counts==(RELEASES[release]+[4,4] if shared else [0,0,4,4]),counts
+    print(ver,release if shared else 'solo','LEONIDA, PLAY, Display, reopened Display:',counts)
 
 if __name__=='__main__':
     verify(False)

@@ -11,8 +11,9 @@ Adds **QSSR (Quick Spectral Super Resolution)** to Grand Theft Auto VI.
 
 I tested VI.QSSR on my own PS5 running firmware **14.23**. I suspect **12.00** is the minimum firmware for the QSSR module, but I haven’t confirmed it.
 
-- **01.002.001** — Run VI.QSSR without Leonida to use the Upscaling menu.
-- **01.003.001** — Run VI.QSSR on its own or alongside [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition). The latest version I’ve tested is **3.3.0**.
+- **01.002.001** and **01.003.001** — Run VI.QSSR on its own or alongside [Leonida Enhanced Edition](https://github.com/lowbit/leonida-enhanced-edition) **3.3.0** or **3.4.0**. With any other release, VI.QSSR leaves the menu alone and says so in `payload.log`.
+
+The shared menu has been tested on a console with 3.3.0 on **01.003.001** and with 3.4.0 on **01.002.001**. The other two combinations have passed the offline tests only.
 
 ## Setup
 

@@ -1,5 +1,6 @@
 """Offline checks after building. No console connection."""
 import argparse
+import re
 from pathlib import Path
 import os
 import subprocess
@@ -16,7 +17,8 @@ def run(*cmd):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--leonida",type=Path,help="optional Leonida Enhanced 3.3 checkout for shared menu tests")
+    parser.add_argument("--leonida",action="append",default=[],type=Path,
+                        help="optional Leonida Enhanced checkout for shared menu tests, repeat for more releases")
     parser.add_argument("--reference",type=Path,help="optional tested PSML PRX for the disk metadata test")
     parser.add_argument("--version",choices=VERSIONS,help="test a single game version (default: all)")
     args=parser.parse_args()
@@ -43,15 +45,13 @@ def main():
         # The mock combines two separately compiled translation units.
         check("test_renderer","-Wno-ignored-attributes",*macros)
         check("test_menu")
-        if args.leonida and BUILD=="01.003.001":
-            src=args.leonida.resolve()/"src"
-            check("test_menu","-DLE_FIXTURE","-I",src/"game"/BUILD,"-I",src)
-        if BUILD=="01.003.001":
-            run(sys.executable,"-B","tests/test_pages.py",*(["--shared"] if args.leonida else []))
-            run(sys.executable,"-B","tests/test_abi.py")
-        else:
-            run(sys.executable,"-B","tests/test_pages.py","--version",BUILD)
-            run(sys.executable,"-B","tests/test_abi.py","--version",BUILD)
+        run(sys.executable,"-B","tests/test_pages.py","--version",BUILD)
+        for item in args.leonida:
+            src=item.resolve()/"src"
+            release=re.search(r'#define\s+VERSION\s+"([0-9.]+)"',(src/"leonida.h").read_text(encoding="utf-8"))[1]
+            check("test_menu",f'-DLE_FIXTURE="{release}"',"-I",src/"game"/BUILD,"-I",src)
+            run(sys.executable,"-B","tests/test_pages.py","--version",BUILD,"--shared",release)
+        run(sys.executable,"-B","tests/test_abi.py","--version",BUILD)
 
 
 if __name__=="__main__":
