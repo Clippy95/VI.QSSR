@@ -41,6 +41,17 @@ VI.QSSR can load other builds if all eight required exports pass validation. If 
 
 ![QSSR settings showing 1112p input, 1440p output and sharpness 15](images/upscaling.png)
 
+## Adding a Leonida release
+
+`tools/leonida_menu.py` writes `leonida_menu.h` for both game versions from Leonida's source:
+
+```
+python tools/leonida_menu.py <3.3.0 checkout> <3.4.0 checkout> <new checkout>
+python test.py --leonida <3.3.0 checkout> --leonida <3.4.0 checkout> --leonida <new checkout>
+```
+
+List every supported release each time, and add the new one's row counts to `RELEASES` in `tests/test_pages.py`. The tool stops if Leonida's menu code changed, or if Leonida now uses memory that VI.QSSR writes to. A release with an unchanged menu needs nothing. Building VI.QSSR does not need the tool or a Leonida checkout.
+
 ## Credits
 
 - [exploitizm](https://github.com/exploitizm) — GTA VI **01.002.001** support ([#8](https://github.com/Clippy95/VI.QSSR/pull/8)).

@@ -1,5 +1,5 @@
-/* Leonida Enhanced Edition's rows and labels, from its data_tab.h, in GTA VI 01.002.001,
-   one list per release. Addresses are relative to the image. */
+/* Written by tools/leonida_menu.py. Leonida Enhanced Edition's rows and labels
+   in GTA VI 01.002.001, one list per release. Addresses are relative to the image. */
 #pragma once
 static const uint32_t le_rows_330[] = {
     0xe7c7500,0xe7c7568,0xe7c75d0,0xe7c7638,0xe7c7708,0xe7c7770,0xe7c77d8,0xe7c7840,0xe7c78a8,0xe7c7910,
