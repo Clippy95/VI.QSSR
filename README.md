@@ -22,6 +22,8 @@ I tested VI.QSSR on my own PS5 running firmware **14.23**. I suspect **12.00** i
 
 VI.QSSR saves settings and logs in `/data/VI-QSSR/`. You can check the selected PRX path and SHA-256 in `payload.log`.
 
+If VI.QSSR can't share Leonida's menu, it leaves the menu alone and uses `/data/VI-QSSR/settings.txt`. A popup shows the renderer status and the settings read at launch. Restart GTA VI after editing the file.
+
 ## Image quality
 
 GTA VI renders the scene at the selected input resolution. QSSR then upscales it to the output resolution. Lower input resolutions can make fine details and ray-traced effects look softer.

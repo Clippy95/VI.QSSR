@@ -286,6 +286,16 @@ int main(void) {
     small_list();
     reset();
     assert(try_open(-1)<0 && !writes && !loads);
+    peer_present=1;
+    qput(OWN_MARK,OWN_MAGIC);
+    assert(!try_open(1) && !tries); /* Leonida is still setting up. */
+    memory[LOOKUP_SITE]^=1;
+    take();
+    for (int i=1;i<OWN_TRIES;i++) assert(!try_open(1));
+    assert(try_open(1)<0 && !loads && !writes && !stops);
+    unchanged();
+    peer_present=0;
+    reset();
     qput(QS_LISTS_ROOT,0);
     assert(!try_open(0) && !writes && !loads);
     list_fixture();
@@ -304,6 +314,14 @@ int main(void) {
     assert(try_open(0)==1 && loads==1 && !stops);
     loads=0;
 #ifdef LE_FIXTURE
+    peer_present=1;
+    reset();
+    qput(OWN_MARK,OWN_MAGIC);
+    leonida(3);
+    qput(LABELS,q(LABELS)+1); /* Compatible hooks, unknown label table. */
+    take();
+    assert(try_open(1)<0 && !loads && !writes && !stops);
+    unchanged();
     for (int first=0;first<2;first++) {
         reset();
         /* Both payloads start before GTA. The launch-time snapshot, not

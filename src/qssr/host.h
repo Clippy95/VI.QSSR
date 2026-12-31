@@ -19,6 +19,7 @@ static struct qs_offsets qs_selected_offsets;
 static int qs_last_phase;
 static int64_t qs_next_check;
 static int qs_announced;
+static int64_t qs_menu_notice_until;
 static int64_t qs_change_until;
 static int qs_change_target;
 static const uint16_t qs_lines[]={QS_INPUT_LINES};
@@ -63,6 +64,7 @@ static void qs_log_module(const char *path,const uint8_t digest[32],int tested) 
    the same name is already loaded. Missing files are a normal stock launch. */
 static void qs_begin_launch(const char *title) {
     qs_installed=qs_announced=qs_waiting=0;
+    qs_menu_notice_until=0;
     qs_last_phase=-1;
     qs_change_until=0;
     qs_next_check=0;
@@ -446,10 +448,35 @@ static void qs_frame_log(const struct qs_report *r) {
     }
 }
 #endif
+/* The menu is optional. Report the actual renderer separately from the
+   preferences read at launch, even when QSSR=On fell back to TAA. */
+static void qs_menu_unavailable(int64_t now) {
+    lg("Display > Upscaling unavailable. Using " QS_SETTINGS_PATH " at launch.");
+    qs_menu_notice_until=now+10000;
+    qs_next_check=0;
+}
+static void qs_menu_notice(const struct qs_report *r,int64_t now) {
+    if (!qs_menu_notice_until) return;
+    const char *status;
+    if (r && r->enabled && r->active && !r->error && r->phase==QS_DRAWING && r->frames)
+        status="Active";
+    else if (r && (r->error || r->phase==QS_UNAVAILABLE || r->phase==QS_SELECTED_EARLY ||
+                   r->phase==QS_STANDBY || r->phase==QS_DISPATCH))
+        status="Inactive";
+    else if (now<qs_menu_notice_until) return; /* startup or temporary auxiliary pass */
+    else status=r && r->phase==QS_SKIPPED ? "Inactive" : "Status unconfirmed";
+    qs_menu_notice_until=0;
+    notify("%s. No QSSR menu in Settings.\nsettings.txt | %s | %dp to %dp | Sharpness %d",
+           status,settings.enabled ? "On" : "Off",settings.input,settings.output,settings.sharpness);
+}
 static void qs_tick(int64_t now) {
     if (!qs_installed || (!qs_waiting && now<qs_next_check)) return;
     struct qs_report r;
-    if (qs_read(g_base+QS_STATE,&r,sizeof r)) return;
+    if (qs_read(g_base+QS_STATE,&r,sizeof r)) {
+        if (!g_own_gone) qs_menu_notice(NULL,now);
+        return;
+    }
+    qs_menu_notice(&r,now);
     if (qs_waiting && r.phase==QS_LINKING && r.module>0 && !r.linked) {
         /* Publish the API only after all eight exports pass validation. */
         struct qs_api api={0};
@@ -517,7 +544,7 @@ static void qs_tick(int64_t now) {
     } else if (r.phase==QS_SELECTED_EARLY) {
         lg("QSSR: renderer already selected, leaving the current provider in place");
     } else if (r.phase==QS_DISPATCH) {
-        notify("QSSR: dispatch failed. Switch QSSR off under Display > Upscaling.");
+        notify("QSSR dispatch failed. Set QSSR=Off in settings.txt and restart GTA VI.");
     } else if (r.phase==QS_ALLOCATE && r.error) {
         notify("QSSR memory allocation failed. GTA VI kept TAA. See payload.log.");
     } else if (r.phase==QS_UNAVAILABLE) {

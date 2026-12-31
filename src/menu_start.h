@@ -6,7 +6,14 @@ static int open_display(int peer,int *tries) {
     if (peer<0) return -1;
     if (peer) {
         if (!qs_matches(g_base+OWN_MARK,&signature,sizeof signature)) return 0;
-        if (menu_kind()!=WITH_LE) return 0;
+        enum menu_kind kind=menu_kind();
+        if (kind==ALONE) return 0; /* Leonida has not installed its hooks yet. */
+        if (kind!=WITH_LE) {
+            /* Allow a partially installed menu to settle. Never take it over. */
+            if (++*tries<OWN_TRIES) return 0;
+            lg("Unrecognized Leonida menu. Skipping Display integration.");
+            return -1;
+        }
     }
     /* The Settings registry can be present before its lists are populated.
      * Wait outside the game pause and do not spend any allocation retries. */

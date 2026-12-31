@@ -108,7 +108,7 @@ static void run_core(pid_t pid, uint64_t base, uint64_t cr3) {
             last=n;
             if (!menu && now>=deadline) menu=-1;
             if (menu<0 && !g_own_gone)
-                notify("Display menu unavailable. Check payload.log and Leonida's Unlock hidden settings.");
+                qs_menu_unavailable(now);
         }
         if (menu==1 && !g_own_gone) {
             if (now>=next) {

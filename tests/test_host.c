@@ -130,7 +130,70 @@ static void reset(void) {
     memset(arena,0,sizeof arena); memset(state,0,sizeof state); qs_last_phase=-1; qs_waiting=qs_next_check=0;
     for (unsigned i=0;i<NR;i++) memcpy(bytes[i],qs_routes[i].before,qs_routes[i].size);
 }
+static void menu_fallback(void) {
+    reset();
+    FILE *f=tmpfile();
+    assert(f);
+    fputs("QSSR=On\nInput=1112p\nOutput=1440p\nSharpness=15\n",f);
+    rewind(f);
+    settings=read_settings(f);
+    fclose(f);
+    preloaded=1;
+    qs_start();
+    assert(qs_installed && !qs_waiting);
+    struct qs_report r={.enabled=1,.active=1,.phase=QS_BOUND};
+    memcpy(state,&r,sizeof r);
+    qs_tick(1);
+    assert(!notice_count);
+    qs_menu_unavailable(2);
+    qs_tick(3);
+    assert(!notice_count); /* Selected, but no frame yet. */
+    r.phase=QS_DRAWING;
+    r.frames=1;
+    memcpy(state,&r,sizeof r);
+    qs_tick(1003);
+    assert(notice_count==1 && !strcmp(notice,
+        "Active. No QSSR menu in Settings.\nsettings.txt | On | 1112p to 1440p | Sharpness 15"));
+    qs_tick(15000);
+    assert(notice_count==1 && !memcmp(state,&r,sizeof r) && !refresh[0]);
+
+    reset();
+    settings=(struct preferences){0,960,2160,0};
+    preloaded=1;
+    qs_start();
+    r=(struct qs_report){.enabled=1,.phase=QS_STANDBY};
+    memcpy(state,&r,sizeof r);
+    qs_tick(1);
+    assert(!notice_count); /* Working menu stays quiet. */
+    qs_menu_unavailable(2);
+    qs_tick(3); /* Same phase as the last poll. */
+    assert(notice_count==1 && !strcmp(notice,
+        "Inactive. No QSSR menu in Settings.\nsettings.txt | Off | 960p to 2160p | Sharpness 0"));
+
+    reset();
+    settings.enabled=1;
+    preloaded=1;
+    qs_start();
+    r=(struct qs_report){.phase=QS_UNAVAILABLE,.error=-1};
+    memcpy(state,&r,sizeof r);
+    qs_tick(1);
+    int prior=notice_count;
+    qs_menu_unavailable(2);
+    qs_tick(3);
+    assert(notice_count==prior+1 && strstr(notice,"Inactive.") && strstr(notice,"settings.txt | On"));
+    assert(settings.enabled && !refresh[0]);
+
+    qs_menu_unavailable(4);
+    qs_menu_notice(NULL,5);
+    assert(notice_count==prior+1);
+    qs_menu_notice(NULL,10004);
+    assert(notice_count==prior+2 && strstr(notice,"Status unconfirmed"));
+    qs_menu_unavailable(10005);
+    reset();
+    assert(!qs_menu_notice_until);
+}
 int main(void) {
+    menu_fallback();
     static const unsigned choices[]={1440,1112,1080,960,900,846,720,480};
     static const unsigned widths[]={2560,1976,1920,1706,1600,1504,1280,853};
     _Static_assert(QS_INPUT_COUNT==8,"review resolution presets");
