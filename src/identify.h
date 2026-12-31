@@ -121,8 +121,8 @@ static const struct game_core *identify_game(pid_t pid, uint64_t *base) {
     if (result == GAME_UNREADABLE)
         notify(UNREAD_WORDS);
     else
-        notify("this GTA VI (%s) is a version QSSR " VERSION " does not know, or another mod changed its code: nothing was "
-               "changed. It is for GTA VI %s.", g_gta_title, known);
+        notify(VI_QSSR_BUILD " skipped GTA VI (%s). Unsupported version or modified game code. "
+               "Expected GTA VI %s.", g_gta_title, known);
     return NULL;
 }
 #endif

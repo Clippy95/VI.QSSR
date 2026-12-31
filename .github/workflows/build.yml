@@ -12,10 +12,13 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      build: ${{ steps.payload.outputs.build }}
     steps:
       - name: Check out VI.QSSR
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Check out the PS5 Payload SDK
@@ -39,14 +42,38 @@ jobs:
         run: make -C .tools/sdk install LLVM_CONFIG=llvm-config-19 DESTDIR="$GITHUB_WORKSPACE/.tools/ps5-payload-sdk"
 
       - name: Build VI.QSSR.elf
+        id: payload
         run: python -B build.py --tools .tools
 
       - name: Run offline tests
         run: python -B test.py
 
-      - name: Upload VI.QSSR.elf
+      - name: Prepare numbered build
+        env:
+          BUILD: ${{ steps.payload.outputs.build }}
+        run: |
+          [[ "$BUILD" =~ ^b[1-9][0-9]*$ ]]
+          cp out/VI.QSSR.elf "out/VI.QSSR-$BUILD.elf"
+          echo "### VI.QSSR $BUILD" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload VI.QSSR ${{ steps.payload.outputs.build }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: out/VI.QSSR.elf
+          path: out/VI.QSSR-${{ steps.payload.outputs.build }}.elf
           archive: false
           if-no-files-found: error
+
+  tag:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Tag ${{ needs.build.outputs.build }}
+        env:
+          BUILD: ${{ needs.build.outputs.build }}
+        run: |
+          [[ "$BUILD" =~ ^b[1-9][0-9]*$ ]]
+          git push origin "$GITHUB_SHA:refs/tags/$BUILD"

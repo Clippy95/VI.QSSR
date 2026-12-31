@@ -19,6 +19,16 @@ def run(*cmd):
     subprocess.run(cmd,check=True,cwd=ROOT)
 
 
+def build_label(root):
+    # Count merges once. A source archive or shallow clone has no reliable count.
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=root,text=True).strip()
+
+    if not (root/".git").exists() or git("rev-parse","--is-shallow-repository")!="false":
+        return "local"
+    return "b"+git("rev-list","--count","--first-parent","HEAD")
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("game",type=Path,nargs="?",help="optionally verify a local GTA VI ELF")
@@ -28,6 +38,8 @@ def main():
     p.add_argument("--debug",action="store_true")
     p.add_argument("--live-input",action="store_true",help="Experimental, has crashed on hardware")
     args=p.parse_args()
+    label=build_label(ROOT)
+    print("VI.QSSR",label,flush=True)
     sdk=args.tools.resolve()/"ps5-payload-sdk"
     source=args.tools.resolve()/"sdk"
     rev=subprocess.check_output(["git","-c","safe.directory="+source.as_posix(),"-C",source,
@@ -60,7 +72,8 @@ def main():
     units=[]
     for src in (SRC/"main.c",ssl/"src/hash/sha2small.c",ssl/"src/codec/dec32be.c",ssl/"src/codec/enc32be.c"):
         out=OBJ/src.with_suffix(".o").name
-        run(CC,*common_cflags,"-c",src,"-o",out)
+        defines=[f'-DVI_QSSR_BUILD="{label}"'] if src==SRC/"main.c" else []
+        run(CC,*common_cflags,*defines,"-c",src,"-o",out)
         units.append(out)
     for ver in VERSIONS:
         out=OBJ/f"core_{ver.replace('.','')}.o"
@@ -78,7 +91,8 @@ def main():
     image=output.read_bytes()
     required=[b"VI.QSSR.elf",b"/data/VI-QSSR/libScePsmlMfsr2b.prx",b"/data/QSSR/libScePsmlMfsr2b.prx",
               b"/data/VI-QSSR/settings.txt",b"/data/VI-QSSR/settings.txt.tmp",b"/data/VI-QSSR/payload.log",
-              b"Untested QSSR module",b"01.003.001",b"01.002.001"]
+              b"Untested QSSR module",b"01.003.001",b"01.002.001",
+              f"VI.QSSR {label}\0".encode(),f"{label} loaded. Waiting for GTA VI.\0".encode()]
     for marker in required:
         if marker not in image:
             raise ValueError("Missing standalone path or name "+repr(marker))
@@ -91,6 +105,9 @@ def main():
     if (b"QSSR: surface " in image)!=args.debug or (b"QSSR input busy" in image)!=args.live_input:
         raise ValueError("Wrong variant")
     print(output,output.stat().st_size,"bytes")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as f:
+            print(f"build={label}",file=f)
 
 
 if __name__=="__main__":

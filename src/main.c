@@ -25,10 +25,9 @@
 #include "proc_list.h"
 #include "paths.h"
 #define OLD_LOGS 2
-#define VERSION "0.2.7"
 #define LOCK_PORT 47992
 #define LE_LOCK_PORT 47991
-static const char g_build[]="VI.QSSR " VERSION;
+static const char g_build[]="VI.QSSR " VI_QSSR_BUILD;
 int64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC,&ts);
@@ -68,7 +67,7 @@ int main(void) {
     syscall(SYS_thr_set_name,-1,"VI.QSSR.elf");
     mkdir(QS_DATA_DIR,0777);
     log_open();
-    notify("v" VERSION " loaded. Waiting for GTA VI.");
+    notify(VI_QSSR_BUILD " loaded. Waiting for GTA VI.");
     pid_t pid=find_gta();
     int first=pid>0;
     for (;;) {

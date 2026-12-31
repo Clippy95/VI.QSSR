@@ -2,7 +2,7 @@
 
 Adds **QSSR (Quick Spectral Super Resolution)** to Grand Theft Auto VI.
 
-**v0.2.7** adds support for GTA VI **01.002.001** alongside **01.003.001**. The same ELF detects the game version automatically on both `PPSA01547` and `PPSA38500`.
+VI.QSSR automatically detects GTA VI **01.002.001** and **01.003.001** on both `PPSA01547` and `PPSA38500`.
 
 > [!NOTE]
 > VI.QSSR requires a jailbroken base PS5 and a dumped copy of the game. Unmodified PSN and retail copies are unsupported.
@@ -17,10 +17,12 @@ I tested VI.QSSR on my own PS5 running firmware **14.23**. I suspect **12.00** i
 ## Setup
 
 1. Place `libScePsmlMfsr2b.prx` (not included) in `/data/VI-QSSR/` or `/data/QSSR/`.
-2. Load `VI.QSSR.elf` before starting GTA VI.
+2. Load `VI.QSSR.elf` (or a numbered build like `VI.QSSR-b11.elf`) before starting GTA VI.
 3. Enable QSSR under **Settings → Display → Upscaling**.
 
 VI.QSSR saves settings and logs in `/data/VI-QSSR/`. You can check the selected PRX path and SHA-256 in `payload.log`.
+
+Each successful build on `main` gets a Git tag matching the build number in the startup popup and log. The number counts first-parent commits. Builds from ZIP files or shallow clones show `local`.
 
 If VI.QSSR can't share Leonida's menu, it leaves the menu alone and uses `/data/VI-QSSR/settings.txt`. A popup shows the renderer status and the settings read at launch. Restart GTA VI after editing the file.
 
