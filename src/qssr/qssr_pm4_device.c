@@ -1,5 +1,5 @@
-/* PPSA01547 01.003.001. Only inspect the current graphics thread's
-   unsubmitted AGC buffer while the native upscaler call owns it. */
+/* Only inspect the current graphics thread's unsubmitted AGC buffer
+   while the native upscaler call owns it. */
 #include "qssr.h"
 extern __attribute__((visibility("hidden"))) struct qs_state qs;
 extern __attribute__((visibility("hidden"))) union qs_view qs_taa;
@@ -11,12 +11,19 @@ typedef void *(*qs_pass)(uintptr_t *,union qs_view *,uintptr_t *);
 #if __STDC_HOSTED__
 extern uintptr_t *qs_commands(void);
 #else
-static uintptr_t *qs_commands(void) {
+__attribute__((always_inline)) static uintptr_t *qs_commands(void) {
     uintptr_t ctx;
     __asm__ volatile("movq %%fs:0,%0\n\tmovq -40(%0),%0" : "=r"(ctx) :: "memory");
     return (uintptr_t *)(ctx+QS_AGC_COMMANDS);
 }
 #endif
+
+/* Both command walks accept single-word padding and complete type-3 packets. */
+static unsigned qs_packet_words(const uint32_t *p,const uint32_t *end) {
+    uint32_t h=*p,len=((h>>16)&16383)+2;
+    if (h==0xffff1000 || h>>30==2) return 1;
+    return h>>30==3 && len<=(unsigned)(end-p) ? len : 0;
+}
 
 /* Honor waits only when a preceding release in the same range supplies
    the value without shader participation. Don't follow indirect buffers.
@@ -25,9 +32,9 @@ static int qs_pair(struct qs_report *r,uint32_t *p,uint32_t *end,uint32_t **pair
     const uint32_t *release=0;
     unsigned n=0;
     while (p<end) {
-        uint32_t h=*p,len=((h>>16)&16383)+2,op=(h>>8)&255;
-        if (h==0xffff1000 || h>>30==2) { ++p; continue; }
-        if (h>>30!=3 || len>(unsigned)(end-p)) return 1;
+        unsigned len=qs_packet_words(p,end),op=(*p>>8)&255;
+        if (!len) return 1;
+        if (len==1) { ++p; continue; }
         switch(op) {
         case 0x15:
             if (n==2 || len!=5 || p[3]!=1 ||
@@ -64,13 +71,25 @@ static int qs_pair(struct qs_report *r,uint32_t *p,uint32_t *end,uint32_t **pair
 static unsigned qs_launches(const uint32_t *p,const uint32_t *end) {
     unsigned count=0;
     while (p<end) {
-        uint32_t h=*p,len=((h>>16)&16383)+2;
-        if (h==0xffff1000 || h>>30==2) { ++p; continue; }
-        if (h>>30!=3 || len>(unsigned)(end-p)) return 0;
-        if (((h>>8)&255)==0x15 && len==5 && p[1] && p[2] && p[3]) ++count;
+        unsigned len=qs_packet_words(p,end);
+        if (!len) return 0;
+        if (((*p>>8)&255)==0x15 && len==5 && p[1] && p[2] && p[3]) ++count;
         p+=len;
     }
     return count;
+}
+
+/* GTA chooses the sampler bias during apply. Request Auto only for this
+   call. The next stock apply uses the original mode and restores its bias.
+   Leave the manual value at +0xb0 and sampler updates to GTA. */
+static void *qs_apply_upscaled(qs_pass native,uintptr_t *out,union qs_view *view,uintptr_t *scene) {
+    uint32_t mode=view->w[42]; /* +0xa8: 0 off, 1 auto, 2 manual */
+    int adjust=(mode==0 || mode==2) && view->w[17] && view->w[17]<view->w[19];
+    if (!adjust) return native(out,view,scene);
+    view->w[42]=1;
+    void *result=native(out,view,scene);
+    view->w[42]=mode;
+    return result;
 }
 
 __attribute__((section(".entry")))
@@ -99,7 +118,7 @@ void *qs_apply(uintptr_t *out,union qs_view *view) {
     }
     uintptr_t *cb=qs_commands();
     uintptr_t bottom=cb[0],start=cb[2];
-    void *result=native(out,view,scene);
+    void *result=qs_apply_upscaled(native,out,view,scene);
     uintptr_t end=cb[2];
     uint32_t frames=r->frames;
     uintptr_t dest=out[6]?out[6]:out[0];

@@ -145,6 +145,7 @@ static uintptr_t handle(int n) { return (uintptr_t)handles[n]; }
 static uintptr_t *const raw=stack_frame+0x3d0/8;
 static int records, fresh, override, no_callback;
 static int reset_expected, native_calls, copies;
+static uint32_t applied_mode;
 static uint32_t history[2][8];
 void qs_copy(union qs_view *view) {
     assert(view!=&qs_taa && !view->w[39] && !view->b[465]);
@@ -155,6 +156,7 @@ void qs_copy(union qs_view *view) {
 }
 static void *native_pass(uintptr_t *out,union qs_view *v,uintptr_t *in) {
     assert(v==&qs_taa && out==stack_frame && ((uint8_t *)in)[61]==reset_expected);
+    applied_mode=v->w[42];
     ++native_calls;
     memcpy(out,v->q+11,7*sizeof(uintptr_t));
     memcpy(words,stock,sizeof stock);
@@ -201,7 +203,12 @@ static void render(int record, int bypass) {
     qs_taa.b[465]=qs_taa.b[464]^1;
     unsigned count=qs.report.bypasses;
     int saved=copies;
+    uint32_t mode=qs_taa.w[42], manual=qs_taa.w[44];
+    int upscale=qs.report.active && !qs.report.error && !qs_taa.b[152] &&
+                qs_taa.w[17] && qs_taa.w[17]<qs_taa.w[19];
     assert(qs_apply(stack_frame,&qs_taa)==stack_frame);
+    assert(applied_mode==(upscale && mode<=2 ? 1u : mode));
+    assert(qs_taa.w[42]==mode && qs_taa.w[44]==manual);
     assert(native_calls==prev_native+1 && !memcmp(stack_frame,qs_taa.q+11,56));
     for (unsigned i=0;i<sizeof stock/4;i++)
         assert(words[i]==(bypass && (i==3 || i==23)?0xc0031000:stock[i]));
@@ -232,6 +239,12 @@ static void packets_test(void) {
     memcpy(end,stock+3,20); assert(qs_pair(&r,words,end+5,pair));
     assert(qs_launches(words,end)==2 && qs_launches(words,words+3)==0);
     assert(!memcmp(stock,words,sizeof stock));
+    uint32_t padded[]={0x80001500,0xffff1000,0xc0031502,1,2,3,1,0xc0007602,1};
+    assert(qs_launches(padded,padded+9)==1);
+    assert(qs_launches(padded,padded+8)==0);
+    assert(qs_launches(padded,padded+6)==0);
+    padded[7]=0x00001500;
+    assert(qs_launches(padded,padded+9)==0);
 }
 int main(void) {
     packets_test();
@@ -353,6 +366,8 @@ int main(void) {
     assert(qs.report.phase==QS_STANDBY && allocations==1);
     int off=0,on=1;
     for (int i=0;i<4;i++) {
+        qs_taa.w[42]=i; /* off, already automatic, manual, unknown */
+        qs_taa.w[44]=0xbe800000;
         override=i&1;
         qs.report.requested=1;
         qs_scale(qs_taa.w);
@@ -381,6 +396,7 @@ int main(void) {
         render(0,0);
     }
     assert(resized==8 && qs.report.rebuilds==8 && submits==8);
+    qs_taa.w[42]=0;
     qs.report.requested=1;
     qs_resize(&on);
     fresh=1;

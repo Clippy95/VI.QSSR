@@ -216,6 +216,8 @@ void qs_attempt(union qs_view *view,uintptr_t *in,uintptr_t dest) {
     pass.w[58]=pass.w[59]=view->w[63]^0x80000000u;
     pass.w[66]=r->phase==QS_DRAWING;
     for (int i=0;i<4;i++) pass.w[68+i]=view->w[17+i];
+    /* Reuse the bias GTA just computed. A second Auto here could replace
+       a stock bias when the input and output dimensions match. */
     pass.w[72]=3;
     pass.w[73]=qs_lod;
     pass.b[300]=qs_lod_mode;

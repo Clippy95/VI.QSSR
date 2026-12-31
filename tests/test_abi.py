@@ -1,6 +1,7 @@
 """Exercise the compiled PS5 adapter with simulated renderer and PSML callbacks.
 Run after qssr/build.py. Requires clang and Unicorn, no GPU or console.
 """
+import math
 import re
 import struct
 import subprocess
@@ -141,6 +142,10 @@ def check(base, offsets, iw, ih, oh):
         write(h,'6Q',0,h,0,h,0,h)
     write(raw,'6Q',target+128,target+192,0,0,0,target+256)
     write(view+68,'4I',iw,ih,ow,oh)
+    # Start with a nonzero manual setting. Let the compiled adapter borrow
+    # Auto, then verify the next native pass gets the original value back.
+    manual=-0.25
+    write(view+168,'Iff',2,manual,manual)
     write(view+248,'ff',0.25,-0.5)
     write(base+V['mask_slot'],'H',0x634)
     write(view+328,'5Q',1,2,3,4,5)
@@ -200,12 +205,20 @@ def check(base, offsets, iw, ih, oh):
         if addr==taa:
             assert (a,b)==(out,view) and get(c+61,'B')==(int(previous),)
             assert get(c,'6Q')==get(raw,'6Q')
+            mode,_,fixed=get(view+168,'Iff')
+            assert mode==(1 if entering and iw<ow else 2) and fixed==manual
+            # Model the game updating the sampler cache inside native apply.
+            bias=math.log2(iw/ow)-1 if mode==1 else fixed
+            write(view+172,'f',bias)
+            write(base+V['lod_mode']+4,'f',bias)
             write(a,'7Q',*outputs)
             write(gpu,'12I',*stock)
             write(cmd+16,'Q',gpu+48)
             u.reg_write(x.UC_X86_REG_RAX,out)
         elif addr==rec:
             assert c==raw and a<top and b!=view
+            assert get(view+168,'I')==(2,)
+            assert get(b+288,'2I')==(3,get(view+172,'I')[0])
             assert get(b+264,'I')==(int(drawing and not rebuild),)
             assert get(b+88,'Q')==(override or target,)
             assert get(b+144,'Q')==(context,) and get(b+332,'B')==(int(masks),)
@@ -280,10 +293,13 @@ def check(base, offsets, iw, ih, oh):
         stock=[0xc0031502,(iw+7)//8,(ih+7)//8,1,1,0xc0007602,0x91,0xc0031502,(ow+7)//8,(oh+7)//8,1,1]
         if problem=='odd':
             stock[2]+=1
+        entering=enabled and problem not in ('extra','latched')
         u.reg_write(regs[1],view)
         u.emu_start(base+V['apply_site'],base+V['apply_site']+19,count=5000)
         bypass=enabled and not problem
-        entering=enabled and problem not in ('extra','latched')
+        mode,bias,fixed=get(view+168,'Iff')
+        assert mode==2 and fixed==manual
+        assert math.isclose(bias,math.log2(iw/ow)-1 if entering and iw<ow else manual,abs_tol=1e-6)
         assert calls==[taa]+([rec]+([] if problem=='alias' else [submit]) if entering else [])+([copy] if bypass else []), calls
         assert u.reg_read(x.UC_X86_REG_RIP)==base+V['apply_site']+19 and u.reg_read(rsp)==top
         assert u.reg_read(x.UC_X86_REG_RAX)==out
@@ -316,4 +332,4 @@ if __name__=='__main__':
         for width,height in [(2560,1440),(1976,1112),(1920,1080),(1706,960),(1600,900),(1504,846),(1280,720),(853,480)]:
             for output in (1440,2160):
                 check(address,fields,width,height,output)
-        print(f'{address:#x} all 16 size pairs, mask bindings, TAA skip, map history, live toggles and fallbacks passed')
+        print(f'{address:#x} all 16 size pairs, mip bias, mask bindings, TAA skip, map history, live toggles and fallbacks passed')
