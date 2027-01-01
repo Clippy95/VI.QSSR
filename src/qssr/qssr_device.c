@@ -1,7 +1,7 @@
 /* PSML 2b accepts the game's native AGC command buffer directly. The Pro
    wrapper instead reserves a command span and submits it in two calls.
    Never use that wrapper, or the Pro shared-block allocator, for 2b. */
-#include "qssr.h"
+#include "frame.h"
 #define QS_GAME extern __attribute__((visibility("hidden")))
 QS_GAME struct qs_state qs;
 QS_GAME uint32_t qs_canvas_width, qs_canvas_height;
@@ -15,6 +15,11 @@ QS_GAME uintptr_t qs_provider;
 QS_GAME uint16_t qs_mask_slot;
 QS_GAME void qs_continue_startup(void);
 QS_GAME uintptr_t qs_update_dimensions(void *settings);
+#ifdef QS_LIGHT
+QS_GAME void qs_light_setup(void);
+QS_GAME int qs_light(const uintptr_t *in);
+QS_GAME void qs_light_frame(struct qs_frame *f,uint32_t *pixel);
+#endif
 
 /* A normal Off/On rebuild keeps the input latched by qs_begin.
    Only experimental builds can change that size in a running game. */
@@ -162,6 +167,9 @@ static void qs_begin(void) {
             if (!qs.report.error) qs.report.error=-3;
             return;
         }
+#ifdef QS_LIGHT
+        qs_light_setup();
+#endif
         qs.report.requested=qs.report.active=!qs.start_disabled;
         qs.report.phase=qs.report.active ? QS_BOUND : QS_STANDBY;
         __atomic_store_n(&qs.report.enabled,1,__ATOMIC_RELEASE);
@@ -214,7 +222,11 @@ void qs_attempt(union qs_view *view,uintptr_t *in,uintptr_t dest) {
        sample so no thread-local frame index is cached here. */
     pass.w[56]=pass.w[57]=view->w[62]^0x80000000u;
     pass.w[58]=pass.w[59]=view->w[63]^0x80000000u;
+#ifdef QS_LIGHT
+    pass.w[66]=qs_light(in) && r->phase==QS_DRAWING;
+#else
     pass.w[66]=r->phase==QS_DRAWING;
+#endif
     for (int i=0;i<4;i++) pass.w[68+i]=view->w[17+i];
     /* Reuse the bias GTA just computed. A second Auto here could replace
        a stock bias when the input and output dimensions match. */
@@ -275,12 +287,6 @@ void qs_snapshot(const union qs_view *view,uintptr_t scene) {
     r->snapshot_status=0;
 }
 
-struct qs_frame {
-    const uint32_t *texture[6];
-    uint32_t constants[15];
-    uint32_t sharpness;
-};
-_Static_assert(offsetof(struct qs_frame,sharpness)==108 && offsetof(struct qs_frame,constants)==48,"PSML frame constants");
 int qs_draw(void *context,void *commands,const void *parameters) {
     qs.report.stage=2; /* descriptors prepared */
     if (!context || context!=qs.context || !commands || !parameters) return qs_skip();
@@ -294,6 +300,10 @@ int qs_draw(void *context,void *commands,const void *parameters) {
     /* PSML 2b reads the enable bit at +104 and strength at +108. */
     frame.sharpness=__atomic_load_n(&qs.report.sharpness,__ATOMIC_RELAXED);
     frame.constants[14]=(frame.constants[14]&~8u) | (frame.sharpness ? 10u : 2u);
+#ifdef QS_LIGHT
+    uint32_t exposure[8];
+    qs_light_frame(&frame,exposure);
+#endif
     const struct qs_frame *f=&frame;
 #ifdef VI_QSSR_DEBUG
     /* Record values only. GTA owns the descriptors and the command buffer.

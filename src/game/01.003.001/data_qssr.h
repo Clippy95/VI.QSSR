@@ -17,5 +17,8 @@
 #define QS_PM4_END 0x8ECAB60u /* caves:ignore: exclusive upper bound */
 #define QS_CODE  0x8ECABC0u
 #define QS_LIMIT 0x8ECB700u
+/* Scene exposure. Between Leonida's Custom radio and its money options. */
+#define QS_LIGHT 0x8ECB880u
+#define QS_LIGHT_END 0x8ECBE40u /* caves:ignore: exclusive upper bound */
 #define QS_STATE 0xE6E3BF0u
 #define QS_END   0xE6E3E00u  /* caves:ignore: exclusive upper bound */

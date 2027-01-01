@@ -13,12 +13,18 @@ struct qs_route { uint32_t site; uint8_t size,before[19],after[19]; };
 #endif
 _Static_assert(sizeof qs_code <= QS_LIMIT-QS_CODE,"QSSR code exceeds reservation");
 _Static_assert(sizeof qs_packets <= QS_PM4_END-QS_PM4,"QSSR frame code exceeds reservation");
+#ifdef QS_LIGHT
+_Static_assert(sizeof qs_light_code <= QS_LIGHT_END-QS_LIGHT,"QSSR exposure code exceeds reservation");
+#endif
 static int qs_installed, qs_waiting;
 static const char *qs_module_path;
 static struct qs_offsets qs_selected_offsets;
 static int qs_last_phase;
 static int64_t qs_next_check;
 static int qs_announced;
+#ifdef QS_LIGHT
+static int qs_exposure_logged;
+#endif
 static int64_t qs_menu_notice_until;
 static int64_t qs_change_until;
 static int qs_change_target;
@@ -64,6 +70,9 @@ static void qs_log_module(const char *path,const uint8_t digest[32],int tested) 
    the same name is already loaded. Missing files are a normal stock launch. */
 static void qs_begin_launch(const char *title) {
     qs_installed=qs_announced=qs_waiting=0;
+#ifdef QS_LIGHT
+    qs_exposure_logged=0;
+#endif
     qs_menu_notice_until=0;
     qs_last_phase=-1;
     qs_change_until=0;
@@ -141,6 +150,9 @@ static int qs_publish(const struct qs_state *state) {
     static const uint8_t blank_packets[sizeof qs_packets]={0};
     static const uint8_t blank_code[sizeof qs_code]={0};
     static const uint8_t blank_state[sizeof *state]={0};
+#ifdef QS_LIGHT
+    static const uint8_t blank_light[sizeof qs_light_code]={0};
+#endif
     if (!qs_available || (state->output_lines!=1440 && state->output_lines!=2160)) return 0;
     const uint64_t budget=(uint64_t)qs_pool_mib(state)<<20;
     if (game_stop()) return 0;
@@ -149,6 +161,10 @@ static int qs_publish(const struct qs_state *state) {
         qs_matches(g_base+QS_PM4,blank_packets,sizeof blank_packets) &&
         qs_matches(g_base+QS_CODE,blank_code,sizeof blank_code) &&
         qs_matches(g_base+QS_STATE,blank_state,sizeof blank_state) &&
+#ifdef QS_LIGHT
+        qs_matches(g_base+QS_LIGHT,blank_light,sizeof blank_light) &&
+        qs_put(g_base+QS_LIGHT,qs_light_code,sizeof qs_light_code) &&
+#endif
         qs_put(g_base+QS_PM4,qs_packets,sizeof qs_packets) &&
         qs_put(g_base+QS_CODE,qs_code,sizeof qs_code) &&
         qs_put(g_base+QS_STATE,state,sizeof *state)) {
@@ -191,6 +207,15 @@ static int qs_exports(uint32_t module,struct qs_api *api) {
 #undef QS_BIND
     return 1;
 }
+
+#ifdef QS_LIGHT
+/* Where the context says to follow an exposure slowly, 0 if this module's
+   dispatch is not the one we know. PSML then keeps measuring the scene. */
+static uint32_t qs_smooth(uint32_t module) {
+    intptr_t base=kernel_dynlib_mapbase_addr(g_pid,module);
+    return base>0 && qs_matches((uint64_t)base+QS_SMOOTH_SITE,qs_smooth_code,sizeof qs_smooth_code) ? QS_SMOOTH_BYTE : 0;
+}
+#endif
 
 static void qs_start(void) {
     if (!qs_available) return;
@@ -241,6 +266,9 @@ static void qs_start(void) {
         }
         state.report.module=module;
         state.report.linked=1;
+#ifdef QS_LIGHT
+        state.smooth=qs_smooth(module);
+#endif
     }
     qs_installed=qs_publish(&state);
     if (qs_installed)
@@ -484,6 +512,10 @@ static void qs_tick(int64_t now) {
         if (qs_exports((uint32_t)r.module,&api) &&
             qs_put(g_base+QS_STATE+offsetof(struct qs_state,api),&api,sizeof api))
             result=1;
+#ifdef QS_LIGHT
+        uint32_t smooth=result==1 ? qs_smooth((uint32_t)r.module) : 0;
+        if (smooth) qs_put(g_base+QS_STATE+offsetof(struct qs_state,smooth),&smooth,sizeof smooth);
+#endif
         if (!qs_put(g_base+QS_STATE+offsetof(struct qs_report,linked),&result,sizeof result))
             lg("QSSR: could not acknowledge PSML exports");
         QS_TRACE("QSSR: PSML 2b module %x, exports %s",r.module,result==1?"verified":"unavailable");
@@ -502,6 +534,15 @@ static void qs_tick(int64_t now) {
     qs_next_check=now+(pending ? 250 : 1000);
     if (r.phase==QS_BOUND && r.active && qs_change_until)
         QS_TRACE("QSSR: first frame stage %u, view %ux%u",r.stage,r.view_w,r.view_h);
+#ifdef QS_LIGHT
+    /* What the current frames use. The first few always start without it. */
+    uint32_t lit;
+    if (!qs_exposure_logged && r.phase==QS_DRAWING && r.frames>=120 &&
+        !qs_read(g_base+QS_STATE+offsetof(struct qs_state,lit),&lit,sizeof lit)) {
+        qs_exposure_logged=1;
+        lg("QSSR: scene exposure %s",lit ? "from GTA" : "measured by PSML");
+    }
+#endif
     if (r.phase==qs_last_phase) {
 #ifdef VI_QSSR_DEBUG
         if (r.phase==QS_DRAWING && qs_announced==1 && r.frames>=120) {
