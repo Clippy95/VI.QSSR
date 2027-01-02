@@ -29,6 +29,9 @@ static enum qs_module_result qs_verify_module(const char *path,size_t n,const ui
 }
 static uint64_t g_base;
 static unsigned char packets[QS_PM4_END-QS_PM4], arena[QS_LIMIT-QS_CODE], state[QS_END-QS_STATE], bytes[42][19];
+#ifdef QS_LIGHT
+static unsigned char exposure[QS_LIGHT_END-QS_LIGHT], module_code[sizeof qs_smooth_code];
+#endif
 static uint8_t refresh[3],render_ready;
 static uint32_t current,caps;
 static uint64_t provider;
@@ -65,7 +68,14 @@ static int qs_put(uint64_t addr,const void *value,size_t n) {
 }
 static char selection[256];
 static int selections;
+static char exposure_log[64];
 static void lg(const char *s,...) {
+    if (strstr(s,"scene exposure")) {
+        va_list args;
+        va_start(args,s);
+        vsnprintf(exposure_log,sizeof exposure_log,s,args);
+        va_end(args);
+    }
     if (strncmp(s,"Selected ",9)) return;
     ++selections;
     va_list args;
@@ -109,6 +119,10 @@ static void qs_restore_choice(int index) { restored=index; }
 #define NR (sizeof qs_routes/sizeof *qs_routes)
 _Static_assert(NR==17 && QS_POOL_COUNT==10 && QS_POOL_MIB==6160 && QS_POOL_4K_MIB==6072,"review renderer changes");
 static unsigned char *at(uint64_t addr,size_t n) {
+#ifdef QS_LIGHT
+    if (addr>=QS_LIGHT && addr+n<=QS_LIGHT_END) return exposure+(addr-QS_LIGHT);
+    if (addr==0x10000+0x42eb && n==sizeof module_code) return module_code;
+#endif
     if (addr>=QS_STATE && addr+n<=QS_END) return state+(addr-QS_STATE);
     if (addr>=QS_PM4 && addr+n<=QS_PM4_END) return packets+(addr-QS_PM4);
     if (addr>=QS_CODE && addr+n<=QS_LIMIT) return arena+(addr-QS_CODE);
@@ -127,6 +141,10 @@ static void reset(void) {
     writes=stopped=qs_installed=live=pro=bad_symbol=fail=moved=0;
     model=1;
     memset(packets,0,sizeof packets);
+#ifdef QS_LIGHT
+    memset(exposure,0,sizeof exposure);
+    memcpy(module_code,qs_smooth_code,sizeof module_code);
+#endif
     memset(arena,0,sizeof arena); memset(state,0,sizeof state); qs_last_phase=-1; qs_waiting=qs_next_check=0;
     for (unsigned i=0;i<NR;i++) memcpy(bytes[i],qs_routes[i].before,qs_routes[i].size);
 }
@@ -301,6 +319,47 @@ int main(void) {
         qs_start();
         assert(checked==4 && qs_available && qs_installed && writes==NR && notice_count==1);
     }
+#ifdef QS_LIGHT
+    /* The follower's place is handed over with the exports, and only for
+       a module whose dispatch reads it as the tested one does. */
+    for (int loaded=0;loaded<=1;loaded++) for (int known=0;known<=1;known++) {
+        reset();
+        preloaded=loaded;
+        if (!known) module_code[3]^=1;
+        qs_start();
+        assert(qs_installed && !memcmp(exposure,qs_light_code,sizeof qs_light_code));
+        struct qs_state linked;
+        if (!loaded) {
+            memcpy(&linked,state,sizeof linked);
+            assert(!linked.smooth);
+            struct qs_report linking={.module=3,.phase=QS_LINKING};
+            memcpy(state,&linking,sizeof linking);
+            qs_tick(1);
+        }
+        memcpy(&linked,state,sizeof linked);
+        assert(linked.report.linked==1 && linked.smooth==(known ? 0x9d44u : 0) && !linked.lights);
+    }
+    /* The log says what the frames use, not what was prepared. */
+    for (int lit=0;lit<=1;lit++) {
+        reset();
+        preloaded=1;
+        qs_start();
+        struct qs_state now={.report={.enabled=1,.active=1,.phase=QS_DRAWING,.frames=2},.lights=1,.lit=(uint32_t)lit};
+        memcpy(state,&now,sizeof now);
+        exposure_log[0]=0;
+        qs_tick(1);
+        assert(!exposure_log[0]);
+        now.report.frames=120;
+        memcpy(state,&now,sizeof now);
+        qs_tick(2001);
+        assert(!strcmp(exposure_log,lit ? "QSSR: scene exposure from GTA" : "QSSR: scene exposure measured by PSML"));
+        exposure_log[0]=0;
+        qs_tick(4001);
+        assert(!exposure_log[0]);
+    }
+    reset(); exposure[0]=1; qs_start(); assert(!writes && !qs_installed);
+    puts("Exposure code, occupied space and follower check passed");
+#endif
     puts("Both PRX paths, SHA-256 logging, tested priority, moved exports, warning, settings and failure messages passed");
     reset(); file_result=QS_FILE_UNTESTED; preloaded=1;
     qs_begin_launch("PPSA01547"); qs_start();

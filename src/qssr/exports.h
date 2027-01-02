@@ -17,6 +17,12 @@
 enum { QS_PSML_EXPORTS(QS_INDEX) QS_EXPORT_COUNT };
 #undef QS_INDEX
 
+/* Where dispatch reads the byte that makes PSML follow an exposure slowly:
+   movzx edx, byte [context+0x9d44]; test dl, dl; then a store. */
+#define QS_SMOOTH_SITE 0x42eb
+#define QS_SMOOTH_BYTE 0x9d44
+static const uint8_t qs_smooth_code[]={0x0f,0xb6,0x90,0x44,0x9d,0,0,0x84,0xd2,0x88,0x95};
+
 struct qs_offsets { uint32_t rva[QS_EXPORT_COUNT]; };
 struct qs_module_info {
     struct qs_offsets offsets;

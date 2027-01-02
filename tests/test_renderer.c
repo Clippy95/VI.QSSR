@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include "qssr/qssr_device.c"
 #include "qssr/qssr_pm4_device.c"
+#ifdef QS_LIGHT
+#include "qssr/qssr_light_device.c"
+#endif
 
 struct qs_state qs;
 uint32_t qs_output_width,qs_output_height;
@@ -38,14 +41,24 @@ uintptr_t qs_update_dimensions(void *arg) {
     ++resized;
     return 123;
 }
-static int context;
+static uint8_t context[0x4100];
 uint8_t qs_selected;
 uintptr_t qs_provider;
 uint32_t qs_caps;
 static int continued;
 void qs_continue_startup(void) { ++continued; }
 int qs_is_pro(void) { return pro; }
+static int pages, page_failure;
+static uint8_t page_memory[0x8000];
+static uint8_t *exposure_page(void) { return (uint8_t *)(((uintptr_t)page_memory+0x3fff)&~(uintptr_t)0x3fff); }
 int qs_allocate(uint64_t len,uint64_t align,int kind,uint64_t *address) {
+    if (kind==12) {
+        assert(len==0x4000 && align==0x4000 && qs.context==&context);
+        if (page_failure==1) return -1;
+        *address=0x20000;
+        ++pages;
+        return 0;
+    }
     assert(qs.report.phase==QS_ALLOCATE);
     assert(len==0x8000 && align==0x4000 && kind==11);
     if (failure==QS_ALLOCATE) return -1;
@@ -53,7 +66,14 @@ int qs_allocate(uint64_t len,uint64_t align,int kind,uint64_t *address) {
     ++allocations;
     return 0;
 }
+int qs_map(void **at,uint64_t len,int access,int flags,uint64_t address,uint64_t align) {
+    assert(!*at && len==0x4000 && access==0x33 && !flags && address==0x20000 && align==0x4000);
+    if (page_failure==2) return -1;
+    *at=exposure_page();
+    return 0;
+}
 int qs_free(uint64_t address,uint64_t len) {
+    if (address==0x20000) { assert(len==0x4000 && pages==1); --pages; return 0; }
     assert(address==0x4000 && len==0x8000 && releases<allocations);
     ++releases;
     return 0;
@@ -246,8 +266,137 @@ static void packets_test(void) {
     padded[7]=0x00001500;
     assert(qs_launches(padded,padded+9)==0);
 }
+#ifdef QS_LIGHT
+/* The scene exposure. Stand in for the GPU: run the recorded copies when
+   PSML's work would read them, and check what it would then see. */
+uint32_t qs_light_index;
+uintptr_t qs_light_buffers[2];
+static float scene[2][4];
+/* GPU buffer addresses have 44 bits. Pointers on a PC can have more. */
+enum { SCENE_ADDRESS=0x300000 };
+static _Alignas(256) float screen[4];
+static int lit_frames, lit_expected;
+static uint32_t float_bits(float v) { uint32_t u; memcpy(&u,&v,4); return u; }
+static int lit_dispatch(void *p,void *cmd,const void *params) {
+    const struct qs_frame *f=params;
+    const uint32_t *w=words,*end=(const uint32_t *)commands[2];
+    assert(p==&context && cmd==&commands);
+    for (;w<end;w+=7) {
+        assert(w[0]==0xc0055000 && w[1]==0xe0302000 && w[6]==0x40000010);
+        uintptr_t from=(uintptr_t)w[3]<<32|w[2];
+        if (from-SCENE_ADDRESS<sizeof scene) from=(uintptr_t)scene+from-SCENE_ADDRESS;
+        memcpy((void *)((uintptr_t)w[5]<<32|w[4]),(const void *)from,16);
+    }
+    assert(w==end);
+    if (lit_expected) {
+        const uint32_t *t=f->texture[4];
+        const float *exposure=(const float *)((((uintptr_t)(t[1]&255)<<32)|t[0])<<8);
+        assert(t[1]>>20==0x4d && !t[2] && t[3]==0x90000fac && !t[4] && !t[5] && !t[6] && !t[7]);
+        /* This frame's value, not the next one's. At once, not followed. */
+        assert((const uint8_t *)exposure>=exposure_page() && (const uint8_t *)exposure<exposure_page()+0x4000);
+        assert(exposure[0]==scene[qs_light_index][0] && !context[0x2000]);
+        assert(f->constants[0]==qs.pre && f->constants[14]==1);
+    } else {
+        assert(!f->texture[4] && f->constants[0]==parameters.constants[0] && f->constants[14]==3);
+        assert(context[0x2000]==1);
+    }
+    commands[2]+=64;
+    ++lit_frames;
+    return 0;
+}
+/* One frame: GTA's brightness, its screen exposure, then ours. */
+static int lit_frame(float a,float r,int lit) {
+    static uint32_t pixel[4], *view[4]={0,0,0,pixel};
+    static uintptr_t texture[6], in[22];
+    static uintptr_t buffers[2][4];
+    uintptr_t at=(uintptr_t)screen;
+    pixel[0]=(uint32_t)(at>>8); pixel[1]=0x04d00000|(uint32_t)(at>>40); pixel[3]=0x90000fac;
+    texture[5]=(uintptr_t)view;
+    in[6]=(uintptr_t)texture;
+    for (int i=0;i<2;i++) {
+        ((uint32_t *)buffers[i])[2]=1;
+        ((uint16_t *)buffers[i])[6]=16;
+        buffers[i][3]=SCENE_ADDRESS+i*sizeof scene[i];
+        qs_light_buffers[i]=(uintptr_t)buffers[i];
+    }
+    if (qs_light_index<2) {
+        qs_light_index^=1;
+        scene[qs_light_index][0]=a; scene[qs_light_index][1]=1/a;
+        scene[!qs_light_index][0]=a*3; scene[!qs_light_index][1]=1/(a*3);
+    }
+    screen[0]=r;
+    commands[0]=commands[2]=(uintptr_t)words;
+    commands[1]=commands[3]=(uintptr_t)(words+2048);
+    int fits=qs_light(in), before=lit_frames;
+    lit_expected=lit;
+    assert(!!qs.lit==lit);
+    assert(!qs_draw(&context,commands,&parameters) && lit_frames==before+1);
+    return fits;
+}
+static void lit_setup(uint32_t at,uint8_t value,int fail) {
+    setup(0);
+    pages=0;
+    page_failure=fail;
+    memset(context,0,sizeof context);
+    context[0x2000]=value;
+    memset(page_memory,0xa5,sizeof page_memory);
+    qs.smooth=at;
+    qs.api.dispatch=lit_dispatch;
+    qs_after_pool();
+    assert(qs.report.enabled && allocations==1);
+    qs.report.view_w=1920; qs.report.view_h=1080;
+    qs_light_index=0;
+}
+static void light_test(void) {
+    /* Any doubt leaves PSML's own measurement and its context alone. */
+    static const struct { uint32_t at; uint8_t value; int fail; } refused[]={
+        {0,1,0},{0x4100,1,0},{0x2000,0,0},{0x2000,2,0},{0x2000,1,1},{0x2000,1,2}};
+    for (unsigned i=0;i<sizeof refused/sizeof *refused;i++) {
+        lit_setup(refused[i].at,refused[i].value,refused[i].fail);
+        assert(!qs.lights && !pages && context[0x2000]==refused[i].value);
+        context[0x2000]=1;
+        for (int k=0;k<3;k++) assert(lit_frame(2,0.5f,0) && commands[2]==(uintptr_t)words+64);
+        assert(!qs_drop());
+    }
+    lit_setup(0x2000,1,0);
+    assert(pages==1 && qs.lights==(uintptr_t)exposure_page() && context[0x2000]==1);
+    for (unsigned i=0;i<0x4000;i++) assert(!exposure_page()[i]);
+    assert(lit_frame(2,0.5f,0));         /* nothing copied yet */
+    assert(!lit_frame(2,0.5f,1));        /* a new exposure, so a new history */
+    uint32_t pre=qs.pre;
+    assert(pre-float_bits(2.0f)+0x100000<0x200000);
+    /* A headlight: the scene's brightness moves each frame and by 40 % at
+       once. The history stays, and so does the scale it is kept in. */
+    for (int i=0;i<200;i++) assert(lit_frame(i%3 ? 2.1f : 3.0f,i%2 ? 0.45f : 0.6f,1) && qs.pre==pre);
+    /* A dimmer screen: follow in small steps, then hold. */
+    for (int i=0;i<400;i++) {
+        uint32_t last=qs.pre;
+        assert(lit_frame(2,0.125f,1) && qs.pre>=last && qs.pre-last<=(1u<<23)/178);
+    }
+    assert(float_bits(8.0f)-qs.pre<=(1u<<23)+0x100000);
+    /* A cut: start over, once. */
+    assert(lit_frame(2,8,1) && !lit_frame(2,8,1) && lit_frame(2,8,1));
+    assert(qs.pre-float_bits(0.125f)+0x100000<0x200000);
+    /* The values are gone: back to PSML's own measurement, then here again. */
+    qs_light_index=7;
+    assert(!lit_frame(2,8,0) && lit_frame(2,8,0));
+    qs_light_index=0;
+    for (int i=0;i<QS_SLOTS;i++) memset(exposure_page()+256*i,0,256);
+    assert(lit_frame(2,8,0) && !lit_frame(2,8,1) && lit_frame(2,8,1));
+    /* No room left in the command buffer */
+    commands[2]=commands[3]-0xffc;
+    uintptr_t start=commands[2],in[22]={0};
+    qs_light(in);
+    assert(commands[2]==start);
+    assert(!qs_drop() && releases==1);
+    puts("Scene exposure: same frame, no delay, steady history, cuts and every fallback passed");
+}
+#endif
 int main(void) {
     packets_test();
+#ifdef QS_LIGHT
+    light_test();
+#endif
     for (int problem=0;problem<5;problem++) {
         setup(problem==1 ? QS_ALLOCATE : problem==4 ? QS_CONTEXT_CREATE : 0);
         qs_selected=problem==2; qs_provider=problem==3;

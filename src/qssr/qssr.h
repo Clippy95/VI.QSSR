@@ -89,6 +89,10 @@ struct qs_state {
     struct qs_region region;
     void *shared, *context;
     char module[48], label[16];
+    /* Scene exposure, qssr_light_device.c. lights is 0 when PSML measures. */
+    uint64_t lights;
+    uint32_t smooth; /* the slow follower's byte in the context, 0 if unknown */
+    uint32_t pre, lit;
 };
 _Static_assert(offsetof(struct qs_state,input_request)%8==0, "aligned input request");
 _Static_assert(offsetof(struct qs_state,report.active)==6, "local renderer selection byte");

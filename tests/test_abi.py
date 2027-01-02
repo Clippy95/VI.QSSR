@@ -19,6 +19,7 @@ VERSIONS = {
         def_scale=0x9bda204, provider=0xb32ed18, lod_mode=0xe2af0c4, mask_slot=0xb32fd36,
         dims=0x64143a0, draw_site=0x61f5ca0, resize_site=0x6414689, scale_site=0x61f98e0,
         apply_site=0x36f9c5d, out_off=0x9e0, raw_off=0xdb0,
+        allocate=0x8ec6980, map=0x8ec69f0, light_index=0xbe6093c, light_buffers=0xbe605e0,
     ),
     '01.002.001': dict(
         exp=0x62e6f23, view=0xb3d2db0, vt=0xa34c440, taa=0x62eae60, rec=0x62e6c60, copy=0x62ed320,
@@ -32,6 +33,11 @@ src = Path(__file__).resolve().parents[1]/'src'
 header = (src/'obj'/ver/'qssr_code.h').read_text()
 code = bytes(map(int,header.split('qs_code[] = {')[1].split('};')[0].split(',')))
 packets = bytes(map(int,header.split('qs_packets[] = {')[1].split('};')[0].split(',')))
+# The optional scene exposure unit. Its entry point is the setup function.
+light = b''
+if 'qs_light_code[] = {' in header:
+    light = bytes(map(int,header.split('qs_light_code[] = {')[1].split('};')[0].split(',')))
+    light_at = int(re.search(r'QS_LIGHT==(\d+)u',header)[1])
 pm4 = int(re.search(r'QS_PM4==(\d+)u',header)[1])
 routes = {}
 originals = {}
@@ -49,6 +55,7 @@ def layout():
               'report.input','report.sharpness','report.input_scale','report.frames','report.skipped','report.requested',
               'report.snapshots','report.bypasses','report.retained','report.launches','report.aux_frames','report.dirty',
               'api.dispatch','context','input_lines','output_lines','input_scale']
+    if light: fields+=['report.bytes','lights','smooth','pre','lit']
     with TemporaryDirectory() as directory:
         exe = Path(directory)/'layout.exe'
         c = Path(directory)/'layout.c'
@@ -83,7 +90,7 @@ def exposure():
     print('Original null exposure read reproduced. Internal exposure avoids the optional handle.')
 
 
-def check(base, offsets, iw, ih, oh):
+def check(base, offsets, iw, ih, oh, lit=False):
     ow=oh*16//9
     input_bits=struct.unpack('<I',struct.pack('<f',ih/2160))[0]
     output_bits=struct.unpack('<I',struct.pack('<f',oh/2160))[0]
@@ -129,6 +136,7 @@ def check(base, offsets, iw, ih, oh):
     write(base+V['lod_mode'],'II',1,0)
     write(view,'Q',vt)
     write(vt+104,'Q',taa)
+    if light: put(base+light_at,light)
     tls=cmd+0x2000
     u.reg_write(x.UC_X86_REG_FS_BASE,tls)
     write(tls,'Q',tls)
@@ -219,7 +227,7 @@ def check(base, offsets, iw, ih, oh):
             assert c==raw and a<top and b!=view
             assert get(view+168,'I')==(2,)
             assert get(b+288,'2I')==(3,get(view+172,'I')[0])
-            assert get(b+264,'I')==(int(drawing and not rebuild),)
+            assert get(b+264,'I')==(int(drawing and not rebuild and fits),)
             assert get(b+88,'Q')==(override or target,)
             assert get(b+144,'Q')==(context,) and get(b+332,'B')==(int(masks),)
             if masks:
@@ -240,12 +248,26 @@ def check(base, offsets, iw, ih, oh):
             assert get(gpu,'I')==get(gpu+28,'I')==(0xc0031000,)
         elif addr==submit:
             assert (a,b)==(context,cmd) and c!=params and calls[-2]==rec
-            assert get(c,'4Q')==tuple(tex) and get(c+104,'I')==((11 if sharp else 3),)
+            assert get(c,'4Q')==tuple(tex) and get(c+104,'I')==((8 if sharp else 0)+(1 if known else 3),)
+            if lit:
+                # Two copies of 16 bytes lie ahead of this call. Play the GPU.
+                assert get(cmd+16,'Q')==(gpu+48+56,) and get(context+smooth,'B')==(int(not known),)
+                for p,source in ((gpu+48,scene+0x100+16*index),(gpu+76,screen+256)):
+                    head,how,start,to,count=get(p,'IIQQI')
+                    assert (head,how,start,count)==(0xc0055000,0xe0302000,source,0x40000010)
+                    u.mem_write(to,bytes(u.mem_read(start,16)))
+                if known:
+                    pixel=get(get(c+32,'Q')[0],'8I')
+                    assert pixel[1]>>20==0x4d and pixel[2:]==(0,0x90000fac,0,0,0,0)
+                    assert get((pixel[0]|(pixel[1]&255)<<32)<<8,'f')==get(scene+0x100+16*index,'f')
+                    assert get(c+48,'I')==get(state+offsets['pre'],'I')
+                else: assert get(c+32,'Q')==(0,)
             assert get(c+108,'f')==(sharp,)
             if problem!='empty':
-                write(gpu+48,'6I',0xc0031000 if problem=='padding' else 0xc0031502,
+                own,=get(cmd+16,'Q')
+                write(own,'6I',0xc0031000 if problem=='padding' else 0xc0031502,
                       32,24,1,1,0xeff91000)
-                write(cmd+16,'Q',gpu+48+49152)
+                write(cmd+16,'Q',own+49152)
                 if problem=='roll':
                     write(cmd,'Q',gpu+48)
             u.reg_write(x.UC_X86_REG_RAX,int(problem=='error'))
@@ -254,7 +276,47 @@ def check(base, offsets, iw, ih, oh):
 
     for p in (taa,rec,submit,dims,copy):
         u.hook_add(uc.UC_HOOK_CODE,event,begin=p,end=p)
+    if lit:
+        # Run the setup function, then describe GTA's two values.
+        page,smooth,scene,screen=cmd+0x20000,0x9d44,cmd+0x30000,cmd+0x31000
+        write(state+offsets['report.bytes'],'Q',0x10000)
+        write(state+offsets['smooth'],'I',smooth)
+        write(context+smooth,'B',1)
+        put(page,b'\xa5'*0x4000)
+        done=cmd+0x1f00
+        for address in (base+V['allocate'],base+V['map'],done):
+            put(address,b'\xc3')
+
+        def system(u,addr,size,_):
+            assert u.reg_read(rsp)%16==8
+            args=[u.reg_read(r) for r in (*regs,x.UC_X86_REG_RCX,x.UC_X86_REG_R8,x.UC_X86_REG_R9)]
+            if addr==base+V['allocate']:
+                assert args[:3]==[0x4000,0x4000,12]
+                write(args[3],'Q',0x1234000)
+            else:
+                assert args[1:]==[0x4000,0x33,0,0x1234000,0x4000] and get(args[0],'Q')==(0,)
+                write(args[0],'Q',page)
+            u.reg_write(x.UC_X86_REG_RAX,0)
+        for address in (base+V['allocate'],base+V['map']):
+            u.hook_add(uc.UC_HOOK_CODE,system,begin=address,end=address)
+        write(top-8,'Q',done)
+        u.reg_write(rsp,top-8)
+        u.emu_start(base+light_at,done,count=20000)
+        assert get(state+offsets['lights'],'Q')==(page,) and u.mem_read(page,0x4000)==bytes(0x4000)
+        assert [u.reg_read(k) for k in kept]==saved
+        for i in range(2):
+            put(scene+64*i,bytes(32))
+            write(scene+64*i+8,'IHH',1,16,0)
+            write(scene+64*i+24,'Q',scene+0x100+16*i)
+            write(base+V['light_buffers']+8*i,'Q',scene+64*i)
+        write(screen+40,'Q',screen+64)
+        write(screen+64+24,'Q',screen+128)
+        write(screen+128,'4I',(screen+256)>>8&0xffffffff,0x04d00000|(screen+256)>>40,0,0x90000fac)
+        write(raw+48,'Q',screen)
+        write(base+V['light_index'],'I',0)
     previous=drawing=False
+    known=fits=False
+    copied=0
     frames=0
     active=0
     bypasses=0
@@ -294,6 +356,18 @@ def check(base, offsets, iw, ih, oh):
         if problem=='odd':
             stock[2]+=1
         entering=enabled and problem not in ('extra','latched')
+        fits=True
+        if lit:
+            index=get(base+V['light_index'],'I')[0]^1
+            write(base+V['light_index'],'I',index)
+            for i in range(2):
+                value=2+frames%5/10+(i!=index)
+                write(scene+0x100+16*i,'4f',value,1/value,8,1/8)
+            write(screen+256,'4f',0.5,0.5,0.5,0)
+            if entering:
+                now=bool(frames)
+                fits=now==known
+                known=now
         u.reg_write(regs[1],view)
         u.emu_start(base+V['apply_site'],base+V['apply_site']+19,count=5000)
         bypass=enabled and not problem
@@ -332,4 +406,5 @@ if __name__=='__main__':
         for width,height in [(2560,1440),(1976,1112),(1920,1080),(1706,960),(1600,900),(1504,846),(1280,720),(853,480)]:
             for output in (1440,2160):
                 check(address,fields,width,height,output)
-        print(f'{address:#x} all 16 size pairs, mip bias, mask bindings, TAA skip, map history, live toggles and fallbacks passed')
+                if light: check(address,fields,width,height,output,True)
+        print(f'{address:#x} {"scene exposure, " if light else ""}all 16 size pairs, mip bias, mask bindings, TAA skip, map history, live toggles and fallbacks passed')

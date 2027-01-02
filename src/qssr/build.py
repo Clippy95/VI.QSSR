@@ -50,6 +50,9 @@ VERSIONS = {
         apply_site=0x36f9c5d, apply_orig='488dbc24e0090000488d9424b00d0000ff5068',
         resize_site=0x6414689,
         startup_site=0x84595c2, pool_init_target=0x84b75c0,
+        # Scene exposure. Needs QS_LIGHT in data_qssr.h as well.
+        light=dict(qs_map=0x8ec69f0, qs_light_index=0xbe6093c, qs_light_buffers=0xbe605e0),
+        light_flip_site=0x6178be4, light_use_site=0x2005d3,
     ),
     '01.002.001': dict(
         elf_hash='b7127e0e71ee99ee9b12367d9bfb2e4f0d8b366d7d718b22eaddcf091dfea65a',
@@ -94,6 +97,12 @@ def layout(ver):
     header=(src/'game'/ver/'data_qssr.h').read_text()
     return tuple(int(re.search(r'#define QS_'+key+r'\s+(0x\w+)u',header)[1],16)
                  for key in ('CODE','LIMIT','STATE','END','PM4','PM4_END'))
+
+def light_layout(ver):
+    header=(src/'game'/ver/'data_qssr.h').read_text()
+    found=[re.search(r'#define '+key+r'\s+(0x\w+)u',header) for key in ('QS_LIGHT','QS_LIGHT_END')]
+    if not any(found): return None
+    return tuple(int(m[1],16) for m in found)
 
 def jump(op, site, to):
     return bytes([op])+struct.pack('<i',to-(site+5))
@@ -151,6 +160,14 @@ def routes(spec, text, symbols, state):
     checked(spec['copy_check3'],bytes.fromhex('0fb687d10100004c8b7908488b84c7780200004c8b7008'),b'')
     checked(spec['copy_call_site'],jump(0xe8,spec['copy_call_site'],spec['copy_call_target']),b'')
     checked(spec['copy_flip'],bytes.fromhex('8a87d0010000b10128c1888fd00100008887d1010000c3'),b'')
+    # The index flips once a frame. The two scene exposure buffers follow it.
+    if 'light' in spec:
+        index,buffers=(spec['light'][key] for key in ('qs_light_index','qs_light_buffers'))
+        site=spec['light_flip_site']
+        checked(site,b'\x80\x35'+struct.pack('<i',index-(site+7))+b'\x01',b'')
+        site=spec['light_use_site']
+        checked(site,b'\x48\x63\x05'+struct.pack('<i',index-(site+7))+
+                b'\x48\x8d\x0d'+struct.pack('<i',buffers-0x38-(site+14))+bytes.fromhex('488b3b488b44c138'),b'')
     site=spec['apply_site']
     original=bytes.fromhex(spec['apply_orig'])
     yield checked(site,original,original[:8]+jump(0xe8,site+8,symbols['qs_apply']))
@@ -179,13 +196,23 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
     code,limit,state,end,pm4,pm4_end=layout(ver)
     work.mkdir(parents=True,exist_ok=True)
     menu.generate(work,live_input=live_input)
-    script = 'ENTRY(qs_after_pool)\n'
-    for name, addr in dict(game,qs=state).items():
+    script = ''
+    for name, addr in dict(game,qs=state,**spec.get('light',{})).items():
         script+=f'{name} = {addr:#x};\n'
-    script+='SECTIONS { . = '+hex(code)+''';
+    # The exposure unit has its own space in the game and is optional.
+    area,light,exposure=light_layout(ver),b'',{}
+    if (area is None)!=('light' not in spec):
+        raise ValueError('QS_LIGHT and the scene exposure addresses belong together')
+    sections='SECTIONS { . = '+hex(code)+''';
         .text : { *(.entry) *(.text*) *(.rodata*) }
         /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.llvm_addrsig) }
     }\n'''
+    if area:
+        (work/'qssr_light.ld').write_text('ENTRY(qs_light_setup)\n'+script+sections.replace(hex(code)+';',hex(area[0])+';'))
+        light,exposure=compile_device('qssr_light',*area,here,work,game_dir,'-Oz','-fomit-frame-pointer')
+        for name in ('qs_light_setup','qs_light','qs_light_frame'):
+            script+=f'{name} = {exposure[name]:#x};\n'
+    script='ENTRY(qs_after_pool)\n'+script+sections
     (work/'qssr.ld').write_text(script)
     # Keep the adapter inside the existing reservations in both modes.
     # The target CPU supports POPCNT for the alignment check.
@@ -224,9 +251,12 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
             f'_Static_assert(QS_PM4=={pm4}u && QS_PM4_END=={pm4_end}u,"stale QSSR command layout");',
             'static const uint8_t qs_code[] = '+values(blob)+';',
             f'_Static_assert(QS_CODE=={code}u && QS_LIMIT=={limit}u && QS_STATE=={state}u && QS_END=={end}u,"stale QSSR layout");']
+    if area:
+        lines+=['static const uint8_t qs_light_code[] = '+values(light)+';',
+                f'_Static_assert(QS_LIGHT=={area[0]}u && QS_LIGHT_END=={area[1]}u,"stale QSSR exposure layout");']
     (work/'qssr_code.h').write_text('\n'.join(lines)+'\n')
     mode=f'verified game {ver}' if text is not None else f'source build for {ver}'
-    print(f'QSSR: {mode}, {len(menu.INPUTS)} input sizes, {len(entries)} graphics sites, {len(blob)} adapter + {len(packets)} frame bytes')
+    print(f'QSSR: {mode}, {len(menu.INPUTS)} input sizes, {len(entries)} graphics sites, {len(blob)} adapter + {len(packets)} frame + {len(light)} exposure bytes')
     return entries
 
 def build(elf=None, module=None, *, debug=False, live_input=False):

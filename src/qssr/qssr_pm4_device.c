@@ -1,22 +1,12 @@
 /* Only inspect the current graphics thread's unsubmitted AGC buffer
    while the native upscaler call owns it. */
-#include "qssr.h"
+#include "frame.h"
 extern __attribute__((visibility("hidden"))) struct qs_state qs;
 extern __attribute__((visibility("hidden"))) union qs_view qs_taa;
 extern __attribute__((visibility("hidden"))) uintptr_t qs_provider;
 extern __attribute__((visibility("hidden"))) void qs_attempt(union qs_view *,uintptr_t *,uintptr_t);
 extern __attribute__((visibility("hidden"))) void qs_snapshot(const union qs_view *,uintptr_t);
 typedef void *(*qs_pass)(uintptr_t *,union qs_view *,uintptr_t *);
-
-#if __STDC_HOSTED__
-extern uintptr_t *qs_commands(void);
-#else
-__attribute__((always_inline)) static uintptr_t *qs_commands(void) {
-    uintptr_t ctx;
-    __asm__ volatile("movq %%fs:0,%0\n\tmovq -40(%0),%0" : "=r"(ctx) :: "memory");
-    return (uintptr_t *)(ctx+QS_AGC_COMMANDS);
-}
-#endif
 
 /* Both command walks accept single-word padding and complete type-3 packets. */
 static unsigned qs_packet_words(const uint32_t *p,const uint32_t *end) {

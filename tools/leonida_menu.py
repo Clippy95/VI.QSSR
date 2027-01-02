@@ -40,7 +40,8 @@ def check_places(checkout, version):
     area = (ROOT / "src/menu.h").read_text()
     ours = [(a, number(text, a), number(text, b)) for text, a, b in (
         (data, "QS_PM4", "QS_PM4_END"), (data, "QS_CODE", "QS_LIMIT"),
-        (data, "QS_STATE", "QS_END"), (area, "QS_AREA", "QS_AREA_END"))]
+        (data, "QS_STATE", "QS_END"), (data, "QS_LIGHT", "QS_LIGHT_END"),
+        (area, "QS_AREA", "QS_AREA_END")) if "#define " + a + " " in text]
     for path in (checkout / "src/caves.map", checkout / "src/game" / version / "caves.map"):
         for line in path.read_text(encoding="utf-8").splitlines():
             part = [x.strip() for x in line.split("|")]

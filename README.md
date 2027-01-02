@@ -35,6 +35,8 @@ GTA VI renders the scene at the selected input resolution. QSSR then upscales it
 | :---: | :---: |
 | [![Scooter and palm trees at native 1440p](images/native-1440p.png)](images/native-1440p.png) | [![Same scene upscaled from 1080p to 1440p with QSSR](images/qssr-1080p-to-1440p.png)](images/qssr-1080p-to-1440p.png) |
 
+On **01.003.001**, QSSR works with the exposure GTA stored the frame with. Night scenes no longer pulse when a headlight or a flickering lamp is in view ([#33](https://github.com/Clippy95/VI.QSSR/issues/33)). This needs the tested module, and `payload.log` then says `scene exposure from GTA`. On **01.002.001**, QSSR still measures the exposure itself.
+
 ## Module compatibility
 
 VI.QSSR was tested with version **1.1** of `libScePsmlMfsr2b.prx`.
