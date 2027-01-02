@@ -295,8 +295,9 @@ int qs_draw(void *context,void *commands,const void *parameters) {
        current frame's textures and GTA's history-reset decision. */
     const struct qs_frame *native=parameters;
     struct qs_frame frame;
-    for (int i=0;i<6;i++) frame.texture[i]=native->texture[i];
-    for (int i=0;i<15;i++) frame.constants[i]=native->constants[i];
+    /* GTA supplies only the prefix. Copy it inline to fit the debug build
+       without reading past the constants or calling libc from the adapter. */
+    __builtin_memcpy_inline(&frame,native,offsetof(struct qs_frame,sharpness));
     /* PSML 2b reads the enable bit at +104 and strength at +108. */
     frame.sharpness=__atomic_load_n(&qs.report.sharpness,__ATOMIC_RELAXED);
     frame.constants[14]=(frame.constants[14]&~8u) | (frame.sharpness ? 10u : 2u);

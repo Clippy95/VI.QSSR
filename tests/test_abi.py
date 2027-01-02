@@ -26,6 +26,7 @@ VERSIONS = {
         def_scale=0x9c7b9ec, provider=0xb3d2138, lod_mode=0xe392a44, mask_slot=0xb3d3156,
         dims=0x64fe0a0, draw_site=0x62e7180, resize_site=0x64fe389, scale_site=0x62eadc0,
         apply_site=0x384294b, out_off=0x9c0, raw_off=0xd90,
+        allocate=0x8f669a0, map=0x8f66a10, light_index=0xbf03abc, light_buffers=0xbf03760,
     ),
 }
 V = VERSIONS[ver]
@@ -33,11 +34,12 @@ src = Path(__file__).resolve().parents[1]/'src'
 header = (src/'obj'/ver/'qssr_code.h').read_text()
 code = bytes(map(int,header.split('qs_code[] = {')[1].split('};')[0].split(',')))
 packets = bytes(map(int,header.split('qs_packets[] = {')[1].split('};')[0].split(',')))
-# The optional scene exposure unit. Its entry point is the setup function.
-light = b''
-if 'qs_light_code[] = {' in header:
-    light = bytes(map(int,header.split('qs_light_code[] = {')[1].split('};')[0].split(',')))
-    light_at = int(re.search(r'QS_LIGHT==(\d+)u',header)[1])
+# Both versions must build the exposure unit, even when PSML is the runtime fallback.
+light = bytes(map(int,header.split('qs_light_code[] = {')[1].split('};')[0].split(',')))
+light_at, light_end = map(int,re.search(r'QS_LIGHT==(\d+)u && QS_LIGHT_END==(\d+)u',header).groups())
+assert light and light_at + len(light) <= light_end
+if ver == '01.002.001':
+    assert light_end <= 0x8f6be00  # Leonida 3.3.0 and 3.4.0 reserve the next bytes for 120 Hz.
 pm4 = int(re.search(r'QS_PM4==(\d+)u',header)[1])
 routes = {}
 originals = {}
@@ -55,7 +57,7 @@ def layout():
               'report.input','report.sharpness','report.input_scale','report.frames','report.skipped','report.requested',
               'report.snapshots','report.bypasses','report.retained','report.launches','report.aux_frames','report.dirty',
               'api.dispatch','context','input_lines','output_lines','input_scale']
-    if light: fields+=['report.bytes','lights','smooth','pre','lit']
+    fields+=['report.bytes','lights','smooth','pre','lit']
     with TemporaryDirectory() as directory:
         exe = Path(directory)/'layout.exe'
         c = Path(directory)/'layout.c'
@@ -136,7 +138,7 @@ def check(base, offsets, iw, ih, oh, lit=False):
     write(base+V['lod_mode'],'II',1,0)
     write(view,'Q',vt)
     write(vt+104,'Q',taa)
-    if light: put(base+light_at,light)
+    put(base+light_at,light)
     tls=cmd+0x2000
     u.reg_write(x.UC_X86_REG_FS_BASE,tls)
     write(tls,'Q',tls)
@@ -406,5 +408,5 @@ if __name__=='__main__':
         for width,height in [(2560,1440),(1976,1112),(1920,1080),(1706,960),(1600,900),(1504,846),(1280,720),(853,480)]:
             for output in (1440,2160):
                 check(address,fields,width,height,output)
-                if light: check(address,fields,width,height,output,True)
-        print(f'{address:#x} {"scene exposure, " if light else ""}all 16 size pairs, mip bias, mask bindings, TAA skip, map history, live toggles and fallbacks passed')
+                check(address,fields,width,height,output,True)
+        print(f'{address:#x} scene exposure, all 16 size pairs, mip bias, mask bindings, TAA skip, map history, live toggles and fallbacks passed')

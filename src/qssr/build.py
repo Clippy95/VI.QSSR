@@ -82,6 +82,9 @@ VERSIONS = {
         apply_site=0x384294b, apply_orig='488dbc24c0090000488d9424900d0000ff5068',
         resize_site=0x64fe389,
         startup_site=0x84e4c92, pool_init_target=0x85434b0,
+        # Both readers use this pair. 0x21fcc3 matches the 01.003.001 reader.
+        light=dict(qs_map=0x8f66a10, qs_light_index=0xbf03abc, qs_light_buffers=0xbf03760),
+        light_flip_site=0x626ab94, light_use_site=0x21fcc3,
     ),
 }
 
