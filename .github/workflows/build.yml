@@ -48,18 +48,16 @@ jobs:
       - name: Run offline tests
         run: python -B test.py
 
-      - name: Prepare numbered build
+      - name: Check build number
         env:
           BUILD: ${{ steps.payload.outputs.build }}
         run: |
           [[ "$BUILD" =~ ^b[1-9][0-9]*$ ]]
-          cp out/VI.QSSR.elf "out/VI.QSSR-$BUILD.elf"
-          echo "### VI.QSSR $BUILD" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload VI.QSSR ${{ steps.payload.outputs.build }}
+      - name: Upload VI.QSSR.elf
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: out/VI.QSSR-${{ steps.payload.outputs.build }}.elf
+          path: out/VI.QSSR.elf
           archive: false
           if-no-files-found: error
 

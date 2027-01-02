@@ -18,7 +18,7 @@ The shared menu has been tested on a console with 3.3.0 on **01.003.001** and wi
 ## Setup
 
 1. Place `libScePsmlMfsr2b.prx` (not included) in `/data/VI-QSSR/` or `/data/QSSR/`.
-2. Load `VI.QSSR.elf` (or a numbered build like `VI.QSSR-b11.elf`) before starting GTA VI.
+2. Load `VI.QSSR.elf` before starting GTA VI.
 3. Enable QSSR under **Settings → Display → Upscaling**.
 
 VI.QSSR saves settings and logs in `/data/VI-QSSR/`. You can check the selected PRX path and SHA-256 in `payload.log`.
