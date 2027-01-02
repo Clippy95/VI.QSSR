@@ -23,7 +23,7 @@ static int qs_last_phase;
 static int64_t qs_next_check;
 static int qs_announced;
 #ifdef QS_LIGHT
-static int qs_exposure_logged;
+static int qs_exposure_logged, qs_cables_logged;
 #endif
 static int64_t qs_menu_notice_until;
 static int64_t qs_change_until;
@@ -71,7 +71,7 @@ static void qs_log_module(const char *path,const uint8_t digest[32],int tested) 
 static void qs_begin_launch(const char *title) {
     qs_installed=qs_announced=qs_waiting=0;
 #ifdef QS_LIGHT
-    qs_exposure_logged=0;
+    qs_exposure_logged=qs_cables_logged=0;
 #endif
     qs_menu_notice_until=0;
     qs_last_phase=-1;
@@ -130,8 +130,13 @@ static int qs_early(void) {
            !qs_read(g_base+QS_PROVIDER,&provider,8) && !provider;
 }
 
+static int qs_use_route(size_t i) {
+    return settings.cables || i<QS_CABLE_START || i>=QS_POOL_START;
+}
+
 static int qs_original(void) {
     for (size_t i=0;i<sizeof qs_routes/sizeof *qs_routes;i++) {
+        if (!qs_use_route(i)) continue;
         const struct qs_route *r=&qs_routes[i];
         if (!qs_matches(g_base+r->site,r->before,r->size)) {
             lg("QSSR: incompatible renderer at %x",r->site);
@@ -170,6 +175,7 @@ static int qs_publish(const struct qs_state *state) {
         qs_put(g_base+QS_STATE,state,sizeof *state)) {
         size_t i=0;
         for (;i<sizeof qs_routes/sizeof *qs_routes;i++) {
+            if (!qs_use_route(i)) continue;
             const struct qs_route *r=&qs_routes[i];
             const void *value=r->after;
             if (i>=QS_POOL_START && i<QS_POOL_START+QS_POOL_COUNT) {
@@ -182,6 +188,7 @@ static int qs_publish(const struct qs_state *state) {
         if (!ok) {
             /* Include the attempted write: its readback may have failed. */
             for (size_t j=i+1;j>0 && !g_own_gone;j--) {
+                if (!qs_use_route(j-1)) continue;
                 const struct qs_route *r=&qs_routes[j-1];
                 if (!qs_put(g_base+r->site,r->before,r->size))
                     lg("QSSR: failed restoring %x",r->site);
@@ -494,8 +501,9 @@ static void qs_menu_notice(const struct qs_report *r,int64_t now) {
     else if (now<qs_menu_notice_until) return; /* startup or temporary auxiliary pass */
     else status=r && r->phase==QS_SKIPPED ? "Inactive" : "Status unconfirmed";
     qs_menu_notice_until=0;
-    notify("%s. No QSSR menu in Settings.\nsettings.txt | %s | %dp to %dp | Sharpness %d",
-           status,settings.enabled ? "On" : "Off",settings.input,settings.output,settings.sharpness);
+    notify("%s. No QSSR menu in Settings.\nsettings.txt | %s | %dp to %dp | Sharpness %d | Cables %s",
+           status,settings.enabled ? "On" : "Off",settings.input,settings.output,settings.sharpness,
+           settings.cables ? "On" : "Off");
 }
 static void qs_tick(int64_t now) {
     if (!qs_installed || (!qs_waiting && now<qs_next_check)) return;
@@ -505,6 +513,12 @@ static void qs_tick(int64_t now) {
         return;
     }
     qs_menu_notice(&r,now);
+#ifdef QS_LIGHT
+    if (!qs_cables_logged && r.cable_vs && r.cable_ps) {
+        qs_cables_logged=1;
+        lg("QSSR: Smooth Power Cables applied to both shaders");
+    }
+#endif
     if (qs_waiting && r.phase==QS_LINKING && r.module>0 && !r.linked) {
         /* Publish the API only after all eight exports pass validation. */
         struct qs_api api={0};

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #define DIR_ "src/obj"
-#define QS_SETTINGS_PATH DIR_ "/settings.txt"
+#define QS_SETTINGS_PATH DIR_ "/test-menu-settings.txt"
 #include "settings.h"
 #include "data_qssr.h"
 #ifdef LE_FIXTURE
@@ -92,7 +92,7 @@ static void reset(void) {
     list_fixture();
     memcpy(memory+LOOKUP_SITE,lookup_site_original,sizeof lookup_site);
     memcpy(memory+VISIT_SITE,visit_site_original,sizeof visit_site);
-    settings=(struct preferences){1,1112,1440,0};
+    settings=(struct preferences){1,1112,1440,0,0};
     writes=fail=busy=sharp=tries=0; mode=1;
 }
 
@@ -195,7 +195,7 @@ static void check(enum menu_kind kind,const char *path) {
     refresh_options();
     refresh_options();
     assert(q(MOCK_SLOT)==published_list() && writes==trials+1);
-    assert(q(LABELS)==n+QS_LABELS && !q(ROWS+(r+4)*8));
+    assert(q(LABELS)==n+QS_LABELS && !q(ROWS+(r+QS_COUNT)*8));
     assert(!memcmp(memory+ROWS,before.block+(ROWS-0xe800000),8*r));
     if (kind==WITH_LE) {
         assert(!strcmp(le_release,le->release));
@@ -209,7 +209,7 @@ static void check(enum menu_kind kind,const char *path) {
         assert(!memcmp(memory+0xe818800,before.block+0x18800,0x800));
         assert(!memcmp(before.lookup,memory+LOOKUP_SITE,8) && !memcmp(before.visit,memory+VISIT_SITE,5));
     }
-    for (int i=0;i<4;i++) {
+    for (int i=0;i<QS_COUNT;i++) {
         struct row row;
         qs_read(q(ROWS+(r+i)*8),&row,sizeof row);
         uint32_t record[20];
@@ -217,11 +217,16 @@ static void check(enum menu_kind kind,const char *path) {
         assert(record[0]==DISPLAY_PAGE && record[1]==DISPLAY_PAGE);
         assert(record[2]==label_keys[0] && record[4]==label_keys[1+2*i]);
         assert(row.value==g_base+QS_AREA+4*i);
+        assert(row.type==((i==0 || i==4) ? 0x10000u : 0x10006u));
     }
     if (path) dump(path);
     menu_begin();
     struct display *d=(struct display *)(memory+QS_AREA);
     assert(d->values[1]==INPUT_FIRST+1 && d->values[2]==OUTPUT_FIRST);
+    assert(!d->values[4] && !settings.cables);
+    d->values[4]=1;
+    controls_tick(5);
+    assert(settings.cables && settings.enabled);
     for (unsigned i=0;i<QS_INPUT_COUNT;i++) for (unsigned j=0;j<QS_OUTPUT_COUNT;j++) {
         d->values[1]=INPUT_FIRST+i; d->values[2]=OUTPUT_FIRST+j;
         controls_tick(8);
@@ -235,14 +240,22 @@ static void check(enum menu_kind kind,const char *path) {
     assert(!mode && settings.input==960 && settings.output==2160 && sharp==53);
     assert(!strcmp((char *)memory+(d->texts[3].text-g_base),"QSSR Input"));
     busy=1; d->values[0]=1; d->values[1]=OUTPUT_FIRST; d->values[2]=1800; d->values[3]=223;
+    d->values[4]=2;
     controls_tick(12);
+    assert(d->values[4]==1);
     assert(!d->values[0] && d->values[1]==INPUT_FIRST+3 && d->values[2]==OUTPUT_FIRST+1 && d->values[3]==53);
+    /* Windows rename cannot replace a previous test's settings file. */
+    assert(!remove(QS_SETTINGS_PATH) || errno==ENOENT);
     flush_settings();
     FILE *f=fopen(QS_SETTINGS_PATH,"r");
     assert(f);
     struct preferences p=read_settings(f);
     fclose(f);
-    assert(!p.enabled && p.input==960 && p.output==2160 && p.sharpness==53);
+    assert(!remove(QS_SETTINGS_PATH));
+    assert(!p.enabled && p.input==960 && p.output==2160 && p.sharpness==53 && p.cables);
+    d->values[4]=0;
+    controls_tick(15);
+    assert(!settings.cables && !settings.enabled);
     writes=0;
     assert(!try_publish(kind) && !writes);
     memcpy(memory+MOCK_ROOT,before.heap,sizeof before.heap);

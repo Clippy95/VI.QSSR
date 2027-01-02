@@ -74,6 +74,7 @@ struct qs_report {
     uint32_t sharpness; /* 0 disables the optional pass, otherwise 0..1 float bits */
     uint32_t command_offset; /* PSML only, relative to this command buffer */
     uint8_t dirty; /* TAA history needs a reset on the next native frame */
+    uint8_t cable_vs, cable_ps; /* Set independently when the exact program was copied. */
 };
 struct qs_state {
     struct qs_report report;

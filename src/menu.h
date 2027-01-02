@@ -6,7 +6,8 @@
 #define COUNT(a) (sizeof(a)/sizeof *(a))
 #define QS_AREA 0xe826000u   /* free interval after the Settings pictures in 3.3 and 3.4 */
 #define QS_AREA_END 0xe828000u
-#define QS_COUNT 4
+#define QS_COUNT 5
+_Static_assert(COUNT(row_keys)==QS_COUNT,"Display row count");
 #include "resolutions.h"
 /* One supported Leonida release: the rows it lists, its labels in order, and
  * the rows it may leave out (two on a base PS5, one outside the AU/NZ copy). */
@@ -65,6 +66,7 @@ static void make_display(struct display *d,uint32_t list_id) {
     d->values[1]=INPUT_FIRST+current;
     d->values[2]=output_choice(settings.output);
     d->values[3]=settings.sharpness;
+    d->values[4]=settings.cables;
     for (size_t i=0;i<COUNT(text_class);i++) d->text_vt[i]=g_base+text_class[i];
     for (int i=0;i<QS_LABELS;i++) {
         snprintf(d->strings[i],sizeof d->strings[i],"%s",label_text[i]);
@@ -90,7 +92,7 @@ static void make_display(struct display *d,uint32_t list_id) {
         }
         uint64_t at=area+offsetof(struct display,rows)+i*sizeof(struct row);
         d->rows[i]=(struct row){.self=at+0x18,.value=area+i*4,.vt=g_base+ROW_VT,
-            .link=at+0x28,.metadata=at+0x58,.id=row_keys[i],.type=0x10000u+(i?6u:0u),
+            .link=at+0x28,.metadata=at+0x58,.id=row_keys[i],.type=0x10000u+(t[6]?6u:0u),
             .mask=0xffff,.field=g_base+VT,.record=area+offsetof(struct display,titles)+80*i};
     }
 }

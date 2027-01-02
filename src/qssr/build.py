@@ -53,6 +53,7 @@ VERSIONS = {
         # Scene exposure. Needs QS_LIGHT in data_qssr.h as well.
         light=dict(qs_map=0x8ec69f0, qs_light_index=0xbe6093c, qs_light_buffers=0xbe605e0),
         light_flip_site=0x6178be4, light_use_site=0x2005d3,
+        cable_copies=(0x847ade9,0x8484260), memcpy=0x8ec7830, create_shader=0x8ec8ed0,
     ),
     '01.002.001': dict(
         elf_hash='b7127e0e71ee99ee9b12367d9bfb2e4f0d8b366d7d718b22eaddcf091dfea65a',
@@ -85,6 +86,7 @@ VERSIONS = {
         # Both readers use this pair. 0x21fcc3 matches the 01.003.001 reader.
         light=dict(qs_map=0x8f66a10, qs_light_index=0xbf03abc, qs_light_buffers=0xbf03760),
         light_flip_site=0x626ab94, light_use_site=0x21fcc3,
+        cable_copies=(0x850615b,0x850f570), memcpy=0x8f67840, create_shader=0x8f68ee0,
     ),
 }
 
@@ -176,6 +178,12 @@ def routes(spec, text, symbols, state):
     yield checked(site,original,original[:8]+jump(0xe8,site+8,symbols['qs_apply']))
     site=spec['resize_site']
     yield checked(site,jump(0xe8,site,game['qs_update_dimensions']),jump(0xe8,site,symbols['qs_resize']))
+    # The VS and PS loaders copy the header first, then the GPU program.
+    # Only redirect the latter, before sceAgcCreateShader gets the new buffer.
+    for site,args in zip(spec['cable_copies'],('488b7424304c89ff4c89ea','488b5424184c89e74c89fe'),strict=True):
+        expect(site-16,jump(0xe8,site-16,spec['memcpy'])+bytes.fromhex(args))
+        expect(site+0x25,jump(0xe8,site+0x25,spec['create_shader']))
+        yield checked(site,jump(0xe8,site,spec['memcpy']),jump(0xe8,site,symbols['qs_cable_copy']))
     # Only after the main memory pool is successfully reserved. Keep the
     # original setup call and its error paths completely unchanged.
     site=spec['startup_site']
@@ -200,21 +208,20 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
     work.mkdir(parents=True,exist_ok=True)
     menu.generate(work,live_input=live_input)
     script = ''
-    for name, addr in dict(game,qs=state,**spec.get('light',{})).items():
+    for name, addr in dict(game,qs=state,qs_memcpy=spec['memcpy'],**spec.get('light',{})).items():
         script+=f'{name} = {addr:#x};\n'
-    # The exposure unit has its own space in the game and is optional.
-    area,light,exposure=light_layout(ver),b'',{}
-    if (area is None)!=('light' not in spec):
-        raise ValueError('QS_LIGHT and the scene exposure addresses belong together')
+    # Exposure and the two optional shader copy calls share this reservation.
+    area=light_layout(ver)
+    if area is None or 'light' not in spec:
+        raise ValueError('Exposure and cable copies require QS_LIGHT and the scene exposure addresses')
     sections='SECTIONS { . = '+hex(code)+''';
         .text : { *(.entry) *(.text*) *(.rodata*) }
         /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.llvm_addrsig) }
     }\n'''
-    if area:
-        (work/'qssr_light.ld').write_text('ENTRY(qs_light_setup)\n'+script+sections.replace(hex(code)+';',hex(area[0])+';'))
-        light,exposure=compile_device('qssr_light',*area,here,work,game_dir,'-Oz','-fomit-frame-pointer')
-        for name in ('qs_light_setup','qs_light','qs_light_frame'):
-            script+=f'{name} = {exposure[name]:#x};\n'
+    (work/'qssr_light.ld').write_text('ENTRY(qs_light_setup)\n'+script+sections.replace(hex(code)+';',hex(area[0])+';'))
+    light,exposure=compile_device('qssr_light',*area,here,work,game_dir,'-Oz','-fomit-frame-pointer')
+    for name in ('qs_light_setup','qs_light','qs_light_frame'):
+        script+=f'{name} = {exposure[name]:#x};\n'
     script='ENTRY(qs_after_pool)\n'+script+sections
     (work/'qssr.ld').write_text(script)
     # Keep the adapter inside the existing reservations in both modes.
@@ -231,10 +238,14 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
     (work/'qssr_pm4.ld').write_text(script)
     packets,helper=compile_device('qssr_pm4',pm4,pm4_end,here,work,game_dir,'-Oz','-fomit-frame-pointer','-fno-inline-functions')
     symbols['qs_apply']=helper['qs_apply']
+    symbols['qs_cable_copy']=exposure['qs_cable_copy']
     entries=list(routes(spec,text,symbols,state))
     def values(data):
         return '{'+','.join(map(str,data))+'}'
     pool_start=len(entries)-1-len(pool_sites)
+    cable_start=pool_start-len(spec['cable_copies'])
+    if tuple(row[0] for row in entries[cable_start:pool_start])!=spec['cable_copies']:
+        raise ValueError('Both cable shader copies must precede the budget')
     if tuple(row[0] for row in entries[pool_start:-1])!=pool_sites:
         raise ValueError('Budget must be applied as a group before startup')
     lines=[f'#define QS_BUILT_LIVE_INPUT {int(live_input)}',
@@ -242,6 +253,7 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
            '#error "Rebuild the QSSR adapter and menu with the same live input setting as the host"',
            '#endif',
            f'#define QS_POOL_START {pool_start}u',
+           f'#define QS_CABLE_START {cable_start}u',
            f'#define QS_POOL_COUNT {len(pool_sites)}u',
            f'#define QS_POOL_MIB {(POOL_BYTES-RESERVE)>>20}u',
            f'#define QS_POOL_4K_MIB {(POOL_BYTES-RESERVE_4K)>>20}u',
@@ -254,9 +266,8 @@ def build_version(ver, text=None, *, debug=False, live_input=False):
             f'_Static_assert(QS_PM4=={pm4}u && QS_PM4_END=={pm4_end}u,"stale QSSR command layout");',
             'static const uint8_t qs_code[] = '+values(blob)+';',
             f'_Static_assert(QS_CODE=={code}u && QS_LIMIT=={limit}u && QS_STATE=={state}u && QS_END=={end}u,"stale QSSR layout");']
-    if area:
-        lines+=['static const uint8_t qs_light_code[] = '+values(light)+';',
-                f'_Static_assert(QS_LIGHT=={area[0]}u && QS_LIGHT_END=={area[1]}u,"stale QSSR exposure layout");']
+    lines+=['static const uint8_t qs_light_code[] = '+values(light)+';',
+            f'_Static_assert(QS_LIGHT=={area[0]}u && QS_LIGHT_END=={area[1]}u,"stale QSSR exposure layout");']
     (work/'qssr_code.h').write_text('\n'.join(lines)+'\n')
     mode=f'verified game {ver}' if text is not None else f'source build for {ver}'
     print(f'QSSR: {mode}, {len(menu.INPUTS)} input sizes, {len(entries)} graphics sites, {len(blob)} adapter + {len(packets)} frame + {len(light)} exposure bytes')

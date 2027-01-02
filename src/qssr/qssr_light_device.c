@@ -11,6 +11,8 @@
 #include "frame.h"
 #define QS_GAME extern __attribute__((visibility("hidden")))
 QS_GAME struct qs_state qs;
+/* Share the reserved space with the shader upload helper. */
+#include "cables.h"
 QS_GAME uint32_t qs_light_index;
 QS_GAME uintptr_t qs_light_buffers[2];
 QS_GAME int qs_allocate(uint64_t bytes,uint64_t align,int kind,uint64_t *address);

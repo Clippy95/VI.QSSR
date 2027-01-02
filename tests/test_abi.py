@@ -20,6 +20,7 @@ VERSIONS = {
         dims=0x64143a0, draw_site=0x61f5ca0, resize_site=0x6414689, scale_site=0x61f98e0,
         apply_site=0x36f9c5d, out_off=0x9e0, raw_off=0xdb0,
         allocate=0x8ec6980, map=0x8ec69f0, light_index=0xbe6093c, light_buffers=0xbe605e0,
+        copies=(0x847ade9,0x8484260), memcpy=0x8ec7830,
     ),
     '01.002.001': dict(
         exp=0x62e6f23, view=0xb3d2db0, vt=0xa34c440, taa=0x62eae60, rec=0x62e6c60, copy=0x62ed320,
@@ -27,6 +28,7 @@ VERSIONS = {
         dims=0x64fe0a0, draw_site=0x62e7180, resize_site=0x64fe389, scale_site=0x62eadc0,
         apply_site=0x384294b, out_off=0x9c0, raw_off=0xd90,
         allocate=0x8f669a0, map=0x8f66a10, light_index=0xbf03abc, light_buffers=0xbf03760,
+        copies=(0x850615b,0x850f570), memcpy=0x8f67840,
     ),
 }
 V = VERSIONS[ver]
@@ -50,6 +52,56 @@ for line in header.split('qs_routes[] = {')[1].split('};')[0].splitlines():
     assert len(pieces)==2*int(size)
     originals[int(address,16)] = bytes(map(int,pieces[:int(size)]))
     routes[int(address,16)] = bytes(map(int,pieces[int(size):]))
+
+
+def shader_upload(base,site,program):
+    # Exercise the emitted call with the source and destination ending at
+    # unmapped guard pages. Only the game's regular memcpy is simulated.
+    u=uc.Uc(uc.UC_ARCH_X86,uc.UC_MODE_64)
+    copy=base+V['memcpy']
+    assert originals[site]==b'\xe8'+struct.pack('<i',V['memcpy']-site-5)
+    for addr,data in ((base+site,routes[site]),(base+light_at,light),(copy,b'\xc3')):
+        u.mem_map(addr&~4095,4096)
+        u.mem_write(addr,data)
+    state=base+int(re.search(r'QS_STATE==(\d+)u',header)[1])
+    u.mem_map(state&~4095,4096)
+    n=len(program)
+    size=(n+4095)&~4095
+    src_end,dst_end,stack=0x18000000,0x19000000,0x1a000000
+    u.mem_map(src_end-size,size,uc.UC_PROT_READ)
+    u.mem_map(dst_end-size,size,uc.UC_PROT_WRITE)
+    u.mem_map(stack-4096,4096)
+    u.mem_write(src_end-n,program)
+    args=(x.UC_X86_REG_RDI,x.UC_X86_REG_RSI,x.UC_X86_REG_RDX)
+    for reg,value in zip(args,(dst_end-n,src_end-n,n)):
+        u.reg_write(reg,value)
+    u.reg_write(x.UC_X86_REG_RSP,stack)
+    calls=[]
+    def memcpy(cpu,pc,length,user):
+        calls.append(pc)
+        assert tuple(cpu.reg_read(reg) for reg in args)==(dst_end-n,src_end-n,n)
+        cpu.mem_write(dst_end-n,program)
+        cpu.reg_write(x.UC_X86_REG_RAX,dst_end-n)
+        for reg in args:
+            cpu.reg_write(reg,0)
+    u.hook_add(uc.UC_HOOK_CODE,memcpy,begin=copy,end=copy)
+    u.emu_start(base+site,base+site+5,count=50000)
+    assert calls==[copy] and u.reg_read(x.UC_X86_REG_RIP)==base+site+5
+    assert u.reg_read(x.UC_X86_REG_RSP)==stack and u.reg_read(x.UC_X86_REG_RAX)==dst_end-n
+    return bytes(u.mem_read(dst_end-n,n)),bytes(u.mem_read(state,528))
+
+
+def cables(base):
+    # Right instructions, wrong program. Size and instruction checks alone
+    # must never select these lookalikes or the shortened copies.
+    vs,ps=V['copies']
+    for site,size,words in ((vs,0xca0,[(0x6d4,0x3e3a34f0),(0x7f0,0x3e1c3cf0)]),
+                            (ps,0x810,[(0x6c,0x7c080b06)])):
+        data=bytearray(size)
+        for offset,word in words:
+            struct.pack_into('<I',data,offset,word)
+        for program in (bytes(data),bytes(data[:7])):
+            assert shader_upload(base,site,program)==(program,bytes(528))
 
 
 def layout():
@@ -405,6 +457,7 @@ if __name__=='__main__':
     exposure()
     fields=layout()
     for address in (0x400000,0x21248000,0x4400120000):
+        cables(address)
         for width,height in [(2560,1440),(1976,1112),(1920,1080),(1706,960),(1600,900),(1504,846),(1280,720),(853,480)]:
             for output in (1440,2160):
                 check(address,fields,width,height,output)

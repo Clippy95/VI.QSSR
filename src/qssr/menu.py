@@ -27,6 +27,8 @@ def generate(folder, *, live_input=False):
         ("vip_qssr_output_desc", "Resolution after upscaling. Applies on restart."),
         ("vip_qssr_sharpness", "QSSR Sharpness"),
         ("vip_qssr_sharpness_desc", "Sharpen the QSSR image. Set to 0 to disable sharpening."),
+        ("vip_qssr_cables", "Smooth Power Cables"),
+        ("vip_qssr_cables_desc", "Cables look thicker and flicker less. Restart GTA VI to apply."),
     ]
     choices = INPUTS + OUTPUTS
     rows = labels[1::2]

@@ -117,7 +117,8 @@ static void qs_restore_choice(int index) { restored=index; }
 #endif
 #include "qssr/host.h"
 #define NR (sizeof qs_routes/sizeof *qs_routes)
-_Static_assert(NR==17 && QS_POOL_COUNT==10 && QS_POOL_MIB==6160 && QS_POOL_4K_MIB==6072,"review renderer changes");
+_Static_assert(NR==19 && QS_CABLE_START==6 && QS_POOL_START==8 && QS_POOL_COUNT==10 &&
+               QS_POOL_MIB==6160 && QS_POOL_4K_MIB==6072,"review renderer changes");
 static unsigned char *at(uint64_t addr,size_t n) {
 #ifdef QS_LIGHT
     if (addr>=QS_LIGHT && addr+n<=QS_LIGHT_END) return exposure+(addr-QS_LIGHT);
@@ -171,12 +172,12 @@ static void menu_fallback(void) {
     memcpy(state,&r,sizeof r);
     qs_tick(1003);
     assert(notice_count==1 && !strcmp(notice,
-        "Active. No QSSR menu in Settings.\nsettings.txt | On | 1112p to 1440p | Sharpness 15"));
+        "Active. No QSSR menu in Settings.\nsettings.txt | On | 1112p to 1440p | Sharpness 15 | Cables Off"));
     qs_tick(15000);
     assert(notice_count==1 && !memcmp(state,&r,sizeof r) && !refresh[0]);
 
     reset();
-    settings=(struct preferences){0,960,2160,0};
+    settings=(struct preferences){0,960,2160,0,1};
     preloaded=1;
     qs_start();
     r=(struct qs_report){.enabled=1,.phase=QS_STANDBY};
@@ -186,7 +187,7 @@ static void menu_fallback(void) {
     qs_menu_unavailable(2);
     qs_tick(3); /* Same phase as the last poll. */
     assert(notice_count==1 && !strcmp(notice,
-        "Inactive. No QSSR menu in Settings.\nsettings.txt | Off | 960p to 2160p | Sharpness 0"));
+        "Inactive. No QSSR menu in Settings.\nsettings.txt | Off | 960p to 2160p | Sharpness 0 | Cables On"));
 
     reset();
     settings.enabled=1;
@@ -217,7 +218,7 @@ int main(void) {
     _Static_assert(QS_INPUT_COUNT==8,"review resolution presets");
     for (unsigned i=0;i<QS_INPUT_COUNT;i++) for (unsigned k=0;k<2;k++) {
         reset();
-        settings=(struct preferences){0,choices[i],k?2160:1440,0};
+        settings=(struct preferences){0,choices[i],k?2160:1440,0,0};
         qs_start();
         struct qs_state preset;
         memcpy(&preset,state,sizeof preset);
@@ -227,7 +228,21 @@ int main(void) {
         assert((unsigned)(3840*multiplier)==widths[i] && (unsigned)(2160*multiplier)==choices[i]);
         assert(qs_pool_mib(&preset)==(k?6072u:6160u));
     }
-    settings=(struct preferences){0,1080,1440,0};
+    /* Off must leave both copy calls alone, even through a failed install. */
+    settings=(struct preferences){0,1080,1440,0,0};
+    for (unsigned i=0;i<=NR-2;i++) {
+        reset();
+        fail=i;
+        bytes[QS_CABLE_START][0]^=1;
+        qs_start();
+        assert(qs_installed==!i && !stopped);
+        if (i) assert(qs_original());
+        else assert(writes==NR-2);
+        bytes[QS_CABLE_START][0]^=1;
+        for (unsigned j=QS_CABLE_START;j<QS_POOL_START;j++)
+            assert(!memcmp(bytes[j],qs_routes[j].before,qs_routes[j].size));
+    }
+    settings.cables=1;
 #ifdef VI_QSSR_DEBUG
     /* Descriptor words from the first 1080p -> 1440p console trace. */
     const uint32_t scene[]={0,0xc4700000,0x10dc1df}, output[]={0,0xc4700000,0x167c27f};
@@ -345,13 +360,16 @@ int main(void) {
         preloaded=1;
         qs_start();
         struct qs_state now={.report={.enabled=1,.active=1,.phase=QS_DRAWING,.frames=2},.lights=1,.lit=(uint32_t)lit};
+        now.report.cable_vs=1;
         memcpy(state,&now,sizeof now);
         exposure_log[0]=0;
         qs_tick(1);
-        assert(!exposure_log[0]);
+        assert(!exposure_log[0] && !qs_cables_logged);
+        now.report.cable_ps=1;
         now.report.frames=120;
         memcpy(state,&now,sizeof now);
         qs_tick(2001);
+        assert(qs_cables_logged);
         assert(!strcmp(exposure_log,lit ? "QSSR: scene exposure from GTA" : "QSSR: scene exposure measured by PSML"));
         exposure_log[0]=0;
         qs_tick(4001);

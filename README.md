@@ -29,6 +29,8 @@ If VI.QSSR can't share Leonida's menu, it leaves the menu alone and uses `/data/
 
 ## Image quality
 
+**Smooth Power Cables** makes power lines look thicker and reduces flicker. It works with QSSR or TAA and defaults to Off. Enable it under **Display → Upscaling** or set `SmoothPowerCables=On` in `settings.txt`, then restart GTA VI.
+
 GTA VI renders the scene at the selected input resolution. QSSR then upscales it to the output resolution. Lower input resolutions can make fine details and ray-traced effects look softer.
 
 | Native 1440p (TAA) | QSSR (1080p → 1440p) |
@@ -60,6 +62,7 @@ List every supported release each time, and add the new one's row counts to `REL
 
 ## Credits
 
+- PengVIn — the Smooth Power Cables technique.
 - [exploitizm](https://github.com/exploitizm) — GTA VI **01.002.001** support ([#8](https://github.com/Clippy95/VI.QSSR/pull/8)).
 - [Leonida Enhanced Edition 3.3.0](https://github.com/lowbit/leonida-enhanced-edition) and VI-Patch 1.9.5 — startup and settings menu code. See the [original contributor credits](https://github.com/lowbit/leonida-enhanced-edition/blob/v1.2.0/README.md#credits).
 - Swordpdf — named settings using the option lists documented in [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg).

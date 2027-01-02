@@ -7,6 +7,7 @@
 #include "qssr/qssr_pm4_device.c"
 #ifdef QS_LIGHT
 #include "qssr/qssr_light_device.c"
+void *qs_memcpy(void *dst,const void *src,size_t n) { return memcpy(dst,src,n); }
 #endif
 
 struct qs_state qs;

@@ -13,7 +13,7 @@
 #include "paths.h"
 #define LE_CONFIG "/data/leonida-ee/settings.txt"
 
-struct preferences { int enabled, input, output, sharpness; };
+struct preferences { int enabled, input, output, sharpness, cables; };
 static struct preferences settings;
 
 static int input_index(int lines) {
@@ -46,7 +46,7 @@ static int number(const char *s) {
     return !*s || !strcmp(s,"p") ? n : -1;
 }
 static struct preferences read_settings(FILE *f) {
-    struct preferences p={0,QS_DEFAULT_INPUT,1440,0};
+    struct preferences p={.input=QS_DEFAULT_INPUT,.output=1440};
     char line[256], *k,*v;
     while (f && fgets(line,sizeof line,f)) {
         if (!split_setting(line,&k,&v)) continue;
@@ -56,6 +56,7 @@ static struct preferences read_settings(FILE *f) {
         if (!strcmp(k,"Input") && input_index(n)>=0) p.input=n;
         if (!strcmp(k,"Output") && (n==1440 || n==2160)) p.output=n;
         if (!strcmp(k,"Sharpness") && n<=100) p.sharpness=n;
+        if (!strcmp(k,"SmoothPowerCables") && n<=1) p.cables=n;
     }
     return p;
 }
@@ -63,8 +64,9 @@ static struct preferences read_settings(FILE *f) {
 static int save_settings(void) {
     FILE *f=fopen(QS_SETTINGS_PATH ".tmp","w");
     if (!f) return 0;
-    int ok=fprintf(f,"QSSR=%s\nInput=%dp\nOutput=%dp\nSharpness=%d\n",
-        settings.enabled ? "On":"Off",settings.input,settings.output,settings.sharpness)>0;
+    int ok=fprintf(f,"QSSR=%s\nInput=%dp\nOutput=%dp\nSharpness=%d\nSmoothPowerCables=%s\n",
+        settings.enabled ? "On":"Off",settings.input,settings.output,settings.sharpness,
+        settings.cables ? "On":"Off")>0;
     if (fclose(f) || !ok) return 0;
     return !rename(QS_SETTINGS_PATH ".tmp",QS_SETTINGS_PATH);
 }

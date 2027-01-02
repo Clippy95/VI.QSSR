@@ -111,7 +111,7 @@ def verify(shared):
                     assert label(d(loc+8))=='Upscaling' and desc
                     record=struct.unpack('<20I',u.mem_read(loc,80))
                     row=len(seen)-1
-                    assert record[6]==[0,2,2,1][row]
+                    assert record[6]==[0,2,2,1,0][row]
                     if row in (1,2):
                         assert record[7]==0x70000001 and '1 =' not in desc
                         lo,hi=(14,21) if row==1 else (22,23)
@@ -122,11 +122,11 @@ def verify(shared):
                         value=d(base+0xe826000+4*row)
                         assert label(option(value))==('1112p' if row==1 else '1440p')
         if page==0x8cb118f1:
-            assert seen==['QSSR','QSSR Input','QSSR Output','QSSR Sharpness'],seen
+            assert seen==['QSSR','QSSR Input','QSSR Output','QSSR Sharpness','Smooth Power Cables'],seen
         else:
-            assert not any('QSSR' in s for s in seen)
+            assert not any('QSSR' in s or s=='Smooth Power Cables' for s in seen)
         counts.append(len(seen))
-    assert counts==(RELEASES[release]+[4,4] if shared else [0,0,4,4]),counts
+    assert counts==(RELEASES[release]+[5,5] if shared else [0,0,5,5]),counts
     print(ver,release if shared else 'solo','LEONIDA, PLAY, Display, reopened Display:',counts)
 
 if __name__=='__main__':
